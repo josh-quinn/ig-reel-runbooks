@@ -1,0 +1,13 @@
+# Changelog
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+## [Unreleased]
+### Added
+- One SQLite database as the only source of truth, with `import`, `build`, `search` and `migrate` commands.
+- Full-text search over notes with filters, and a database integrity check in `check`.
+- `doctor` command, install script, security documentation and CI (tests, `pip-audit`, `bandit`, `gitleaks`).
+- Git hooks for Conventional Commits and secret scanning, a `check` target, ADRs and this changelog.
+### Changed
+- `fetch` reads reels from the database, not from an export file.
+- The notes folder, transcripts, index pages and site are generated views.
+### Removed
+- The `processed.json` ledger, the work manifest and the `regen` command.
