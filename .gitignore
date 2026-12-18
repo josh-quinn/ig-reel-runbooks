@@ -1,6 +1,9 @@
 # Never commit sessions, media, transcripts or the KB
 .env
 *.sqlite3
+*.db
+*.db-wal
+*.db-shm
 work/
 sessions/
 __pycache__/

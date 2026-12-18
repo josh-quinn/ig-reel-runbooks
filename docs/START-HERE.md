@@ -58,8 +58,9 @@ You need a fresh Instagram data export, because the Instagram login is blocked b
 3. In Claude Code, run the `reel-notes` skill. It writes the notes, 10 reels per writer.
 4. Rebuild the site:
    ```sh
-   uv run reel-notes index && uv run reel-notes site
+   uv run reel-notes build
    ```
+   `build` writes the notes, index pages and site from the database. Only changed files are rewritten.
 5. Check nothing is broken:
    ```sh
    uv run reel-notes check && uv run reel-notes status
@@ -73,13 +74,15 @@ You need a fresh Instagram data export, because the Instagram login is blocked b
 | A reel says "isn't available to everyone" | Private or restricted. Skip it. |
 | `FAIL <id>: ...` while writing a note | Fix the line the message names in `<work>/bodies/<id>.md`, then run `reel-notes assemble <id> <that file>`. |
 | Note looks thin | The reel had little speech or text. Open the transcript link on the note. |
-| Site looks old | Run `reel-notes site` again. |
+| Site looks old, or a file in the KB was edited or deleted | Run `reel-notes build`. The files are a cache of the database, so nothing is lost. |
+| You still have the old `processed.json` and `manifest.json` | Run `reel-notes migrate` once. After that nothing reads those files. |
 
 ## Where things live
 
-- Notes, thumbnails, transcripts, ledger: `~/development/reel-kb/`
+- The database, the one source of truth for every reel: `reel-notes.db` in `~/development/reel-kb/` (`db_path` in the config moves it). Back it up.
+- Notes, thumbnails, transcripts, index pages and site, all rebuilt by `build` and safe to delete: `~/development/reel-kb/`
 - Settings: `~/.config/jq-tools/reel-notes/config.yaml`
-- Scratch downloads: `~/.local/share/reel-notes/work/`
+- Scratch downloads (temporary): `~/.local/share/reel-notes/work/`
 - Your Instagram export: `data/` in this repo. It is git-ignored. Never commit it.
 
 ## Rules it follows

@@ -1,5 +1,5 @@
 from reel_notes.cli import main
-from reel_notes.doctor import Check, run_checks
+from reel_notes.doctor import Check, has_fts5, run_checks
 
 MAC = ("Darwin", "arm64")
 
@@ -35,3 +35,13 @@ def test_doctor_command_exits_nonzero_when_a_required_tool_is_missing(monkeypatc
     assert main(["doctor"]) == 1
     out = capsys.readouterr().out
     assert "MISSING ffmpeg" in out and "brew install ffmpeg" in out
+
+
+def test_missing_fts5_fails_with_a_hint():
+    checks = run_checks(which=lambda tool: f"/bin/{tool}", system=MAC, fts5=lambda: False)
+    failed = [c for c in checks if not c.ok]
+    assert [c.name for c in failed] == ["sqlite-fts5"] and failed[0].required and "FTS5" in failed[0].hint
+
+
+def test_this_python_has_fts5():
+    assert has_fts5()

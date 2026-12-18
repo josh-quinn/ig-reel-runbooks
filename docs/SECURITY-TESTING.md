@@ -7,13 +7,15 @@ Run on 2026-12-18 against the code in this repository. Results describe that day
 
 | Check | Tool | Result |
 | --- | --- | --- |
-| Known vulnerabilities in the 14 locked Python packages | `pip-audit` (PyPI advisory data) | No known vulnerabilities |
+| Known vulnerabilities in the 15 locked Python packages | `pip-audit` (PyPI advisory data) | No known vulnerabilities |
 | Known vulnerabilities in the `mlx-whisper` tool environment (36 packages) | `pip-audit` | No known vulnerabilities |
-| Static security scan of `src/` (1,261 lines) | `bandit` | 0 high, 0 medium, 7 low. All 7 are "this code uses `subprocess`". Calls pass a list of arguments, never a shell string. The reel URL is built from a validated shortcode and passed after `--`. |
-| Secrets in git history (45 commits at the time) | `gitleaks` 8.30.1 | No leaks |
+| Static security scan of `src/` (1,752 lines) | `bandit` | 0 high, 0 medium, 7 low. All 7 are "this code uses `subprocess`". Calls pass a list of arguments, never a shell string. The reel URL is built from a validated shortcode and passed after `--`. |
+| Secrets in git history (64 commits at the time) | `gitleaks` 8.30.1 | No leaks |
 | Secrets in tracked files | `detect-secrets` | 1 finding, a false positive: the pinned commit hash in `guard.py` |
 | Dependency licences | `pip-licenses` | All MIT, BSD, Apache-2.0 or MIT-CMU |
-| Unit and end-to-end tests | `pytest`, 140 tests | Pass. They use fixtures and fakes, no network and no Instagram. They never touch your real config or notes folder. |
+| Unit and end-to-end tests | `pytest`, 206 tests | Pass. They use fixtures and fakes, no network and no Instagram. They never touch your real config or notes folder. |
+
+After the move to a database, the tests, `bandit`, `pip-audit` (locked packages) and `gitleaks` were re-run. The `detect-secrets`, licence and `mlx-whisper` environment rows are from the earlier run.
 | Site output escaping | `pytest` | Note text containing `<script>` is escaped on every page. |
 
 `yt-dlp` and `ffmpeg` are installed from Homebrew, not scanned here. `mlx-whisper` is installed

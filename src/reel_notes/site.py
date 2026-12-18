@@ -5,8 +5,9 @@ from pathlib import Path
 
 from .config import Config
 from .markdown import to_html
-from .notes import ParsedNote, parse_note
+from .notes import split_tabs
 from .prompt import develop_prompt
+from .store import NoteView
 
 WEB = Path(__file__).with_name("web")
 
@@ -43,12 +44,12 @@ def _page(title: str, body: str, scripts: list[str]) -> str:
             + "".join(f"<script>{s}</script>" for s in scripts) + "</body></html>\n")
 
 
-def _entry(shortcode: str, note: ParsedNote) -> NoteEntry:
-    meta = note.meta
-    search = " ".join([note.title, str(meta.get("summary", "")), str(meta.get("author", "")), note.overview, *(t.name + " " + t.body for t in note.tabs)])
-    return NoteEntry(shortcode, note.title, str(meta.get("summary", "")), str(meta.get("area", "")), str(meta.get("type", "")),
-                     list(meta.get("topics") or []), list(meta.get("tags") or []), str(meta.get("saved_date", "")), str(meta.get("author", "")),
-                     f"{shortcode}.html", f"../thumbs/{shortcode}.jpg", search.lower())
+def _entry(view: NoteView) -> NoteEntry:
+    reel, note = view.reel, view.note
+    tabs = split_tabs(note.runbook)
+    search = " ".join([note.title, note.summary, reel.author, note.overview, *(t.name + " " + t.body for t in tabs)])
+    return NoteEntry(reel.shortcode, note.title, note.summary, note.area, note.type, list(note.topics), list(note.tags),
+                     reel.saved_date, reel.author, f"{reel.shortcode}.html", f"../thumbs/{reel.shortcode}.jpg", search.lower())
 
 
 def _chips(entry: NoteEntry) -> str:
@@ -56,15 +57,16 @@ def _chips(entry: NoteEntry) -> str:
     return '<div class="chips">' + "".join(f'<span class="chip">{html.escape(v)}</span>' for v in values if v) + "</div>"
 
 
-def note_page(entry: NoteEntry, note: ParsedNote, prompt: str) -> str:
+def note_page(entry: NoteEntry, view: NoteView, prompt: str) -> str:
+    note = view.note
+    tabs = split_tabs(note.runbook)
     tablist = "".join(
         f'<button role="tab" id="tab-{i}" aria-controls="panel-{i}" aria-selected="false" tabindex="-1">{i + 1}. {html.escape(t.name)}</button>'
-        for i, t in enumerate(note.tabs))
+        for i, t in enumerate(tabs))
     panels = "".join(f'<div id="panel-{i}" role="tabpanel" aria-labelledby="tab-{i}">{to_html(t.body)}</div>'
-                     for i, t in enumerate(note.tabs))
-    source = html.escape(str(note.meta.get("source_url", "")), quote=True)
-    repos = [str(u) for u in note.meta.get("repo_links") or []]
-    repo_list = to_html("\n".join(f"- {u}" for u in repos)) if repos else ""
+                     for i, t in enumerate(tabs))
+    source = html.escape(view.reel.url, quote=True)
+    repo_list = to_html("\n".join(f"- {u}" for u in note.repo_links)) if note.repo_links else ""
     body = (f'<div class="layout"><div class="main"><p><a href="index.html">All notes</a></p><h1>{html.escape(entry.title)}</h1>{_chips(entry)}'
             f'<div class="top"><section class="overview"><h2>Overview</h2>{to_html(note.overview)}{repo_list}'
             f'<p><a href="{source}">Original reel</a> · <a href="../transcripts/{entry.shortcode}.txt">Transcript</a></p></section>'
@@ -88,17 +90,9 @@ def index_page(entries: list[NoteEntry]) -> str:
     return _page("Reel notes", body, [_asset("filter.js"), _asset("index.js")])
 
 
-def build_site(cfg: Config) -> int:
-    site = cfg.kb_path / "site"
-    site.mkdir(parents=True, exist_ok=True)
-    for stale in site.glob("*.html"):
-        stale.unlink()
-    entries = []
-    for path in sorted((cfg.kb_path / "notes").glob("*.md")):
-        note = parse_note(path.read_text())
-        shortcode = note.shortcode
-        entry = _entry(shortcode, note)
-        entries.append(entry)
-        (site / entry.page).write_text(note_page(entry, note, develop_prompt(cfg, shortcode)))
-    (site / "index.html").write_text(index_page(entries))
-    return len(entries)
+def site_files(cfg: Config, views: list[NoteView]) -> dict[str, str]:
+    """index.html plus one page per note, as path under the KB to text."""
+    entries = [_entry(view) for view in views]
+    files = {f"site/{e.page}": note_page(e, v, develop_prompt(cfg, v)) for e, v in zip(entries, views)}
+    files["site/index.html"] = index_page(entries)
+    return files

@@ -1,7 +1,5 @@
-import json
 import logging
-from dataclasses import asdict, dataclass
-from pathlib import Path
+from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
@@ -40,9 +38,3 @@ def build_bundle(reel: Reel, transcript: str, ocr_lines: list[str]) -> Bundle | 
     transcript = transcript[: MAX_INPUT_CHARS - len(caption) - len(ocr_text)]
     return Bundle(reel.shortcode, reel.url, reel.author, caption, reel.saved_date, transcript, ocr_text)
 
-
-def write_bundle(bundle: Bundle, directory: Path) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{bundle.shortcode}.json"
-    path.write_text(json.dumps(asdict(bundle), indent=2))
-    return path

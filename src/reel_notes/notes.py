@@ -6,6 +6,7 @@ from pathlib import Path
 import yaml
 
 from .bundle import Bundle
+from .store import NoteView
 from .taxonomy import Taxonomy, load_taxonomy
 
 TEMPLATE = Path(__file__).with_name("note_template.md")
@@ -40,6 +41,7 @@ class ParsedNote:
     title: str
     overview: str
     tabs: list[ParsedTab]
+    runbook: str = ""
 
 
 def render_note(bundle: Bundle, tool: str, summary: str, area: str, topics: list[str], type: str, tags: list[str],
@@ -60,6 +62,21 @@ def render_note(bundle: Bundle, tool: str, summary: str, area: str, topics: list
         summary=json.dumps(summary), title=tool, overview="\n".join(f"- {o}" for o in overview),
         shortcode=bundle.shortcode,
     )
+
+
+def front_matter(values: dict) -> str:
+    return "\n".join(f"{key}: {json.dumps(values[key])}" for key in REQUIRED_KEYS)
+
+
+def note_markdown(view: NoteView) -> str:
+    """The note file for one stored reel: what render_note wrote, built from rows instead of a bundle."""
+    reel, note = view.reel, view.note
+    front = front_matter({
+        "source_url": reel.url, "author": reel.author, "saved_date": reel.saved_date, "tool": note.tool, "area": note.area,
+        "topics": list(note.topics), "type": note.type, "tags": list(note.tags), "repo_links": list(note.repo_links),
+        "thumbnail": f"thumbs/{reel.shortcode}.jpg", "summary": note.summary})
+    return (f"---\n{front}\n---\n# {note.title}\n## Overview\n{note.overview}\n## Runbook\n{note.runbook}\n"
+            f"Transcript: [{reel.shortcode}](../transcripts/{reel.shortcode}.txt)\n")
 
 
 def parse_front_matter(text: str) -> tuple[dict, str]:
@@ -98,10 +115,14 @@ def parse_note(text: str) -> ParsedNote:
     title = next((m.group(1) for m in re.finditer(r"^# (.+)$", body, re.M)), "")
     overview = re.search(r"^## Overview\n(.*?)(?=^## |\Z)", body, re.M | re.S)
     runbook = re.search(r"^## Runbook\n(.*?)(?=^## |^Transcript:|\Z)", body, re.M | re.S)
-    tabs = re.split(r"^### Tab: ", runbook.group(1), flags=re.M)[1:] if runbook else []
     link = re.search(r"^Transcript: \[([^\]]+)\]", body, re.M)
     return ParsedNote(meta, link.group(1) if link else "", title, overview.group(1).strip() if overview else "",
-                      [ParsedTab(t.split("\n", 1)[0].strip(), t.split("\n", 1)[1] if "\n" in t else "") for t in tabs])
+                      split_tabs(runbook.group(1) if runbook else ""), runbook.group(1).strip() if runbook else "")
+
+
+def split_tabs(runbook: str) -> list[ParsedTab]:
+    tabs = re.split(r"^### Tab: ", runbook, flags=re.M)[1:]
+    return [ParsedTab(t.split("\n", 1)[0].strip(), t.split("\n", 1)[1] if "\n" in t else "") for t in tabs]
 
 
 def _outside_fences(text: str) -> list[str]:

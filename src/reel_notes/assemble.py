@@ -1,15 +1,13 @@
-"""Build the final note from a writer's BODY file plus fields derived from the bundle."""
-import json
+"""Build the final note from a writer's BODY file plus fields derived from the reel row, and store it."""
 import re
 from pathlib import Path
 
 from .config import Config
-from .kb import note_path
-from .notes import parse_front_matter, validate_note, without_comments
+from .kb import cleanup_media
+from .notes import front_matter, parse_front_matter, parse_note, validate_note, without_comments
+from .store import NoteRecord, Status, Store
 
 WRITER_KEYS = ("tool", "summary", "area", "topics", "type", "tags")
-FRONT_ORDER = ("source_url", "author", "saved_date", "tool", "area", "topics", "type", "tags", "repo_links",
-               "thumbnail", "summary")
 REPO_URL = re.compile(r"(?<![\w.-])(?:https?://)?((?:www\.)?(?:github\.com|gitlab\.com|pypi\.org|npmjs\.com)/[^\s)\]>\"'<,;]+)")
 
 
@@ -52,28 +50,28 @@ def fold_overview(body: str) -> str:
     return head + sep + "\n".join(folded) + "\n" + sep2 + tail
 
 
-def assemble_note(cfg: Config, shortcode: str, body_file: Path) -> Path:
-    bundle_path = cfg.work_path / "bundles" / f"{shortcode}.json"
-    if not bundle_path.exists():
-        raise AssembleError([f"no bundle for {shortcode}: run extract first"])
-    bundle = json.loads(bundle_path.read_text())
+def assemble_note(cfg: Config, store: Store, shortcode: str, body_file: Path) -> NoteRecord:
+    reel, extraction = store.get_reel(shortcode), store.get_extraction(shortcode)
+    if reel is None or extraction is None:
+        raise AssembleError([f"no extraction for {shortcode}: run extract first"])
+    if reel.status is not Status.EXTRACTED:
+        raise AssembleError([f"{shortcode} is {reel.status}, only an extracted reel can be given a note"])
     meta, body = parse_front_matter(body_file.read_text())
     problems = _writer_problems(meta)
     if problems:
         raise AssembleError(problems)
     body = fold_overview(body)
     body = "\n".join(line for line in without_comments(body).splitlines() if not line.startswith("Transcript:"))
-    derived = {"source_url": bundle["url"], "author": bundle["author"], "saved_date": bundle["saved_date"],
-               "repo_links": find_repo_links(bundle["caption"], bundle["ocr_text"]), "thumbnail": f"thumbs/{shortcode}.jpg"}
+    derived = {"source_url": reel.url, "author": reel.author, "saved_date": reel.saved_date,
+               "repo_links": find_repo_links(reel.caption, extraction.ocr_text), "thumbnail": f"thumbs/{shortcode}.jpg"}
     values = {**{k: meta[k] for k in WRITER_KEYS}, **derived}
-    front = "\n".join(f"{key}: {json.dumps(values[key])}" for key in FRONT_ORDER)
-    text = f"---\n{front}\n---\n{body.strip()}\nTranscript: [{shortcode}](../transcripts/{shortcode}.txt)\n"
+    text = f"---\n{front_matter(values)}\n---\n{body.strip()}\nTranscript: [{shortcode}](../transcripts/{shortcode}.txt)\n"
     problems = validate_note(text)
     if problems:
         raise AssembleError(problems)
-    path = note_path(cfg.kb_path, shortcode, meta["tool"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for old in path.parent.glob(f"{shortcode}-*.md"):
-        old.unlink()
-    path.write_text(text)
-    return path
+    note = parse_note(text)
+    record = NoteRecord(shortcode, meta["tool"], note.title, meta["summary"], meta["area"], meta["type"], note.overview,
+                        note.runbook, tuple(derived["repo_links"]), tuple(meta["topics"]), tuple(meta.get("tags") or ()))
+    store.store_note(record)
+    cleanup_media(cfg, shortcode)
+    return record

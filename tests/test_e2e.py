@@ -1,44 +1,40 @@
-"""Whole pipeline on the fixture reel: stub download, real extraction, stub note writer."""
-import json
+"""Whole pipeline on the fixture reel: stub download, faked extraction tools, stub note writer, database only."""
 import shutil
 from pathlib import Path
 
-from reel_notes.bundle import Bundle
 from reel_notes.cli import main
+from reel_notes.store import Status, Store
 from reel_notes.config import load_config
-from reel_notes.notes import validate_note
-from stubs import stub_note_writer
+from stubs import put_reel
+from test_assemble import BODY
+from test_cli import fake_tools
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 
 
-def stub_instagram_download(work: Path, shortcode: str) -> dict:
-    video = work / "downloads" / f"{shortcode}.mp4"
-    video.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(FIXTURE, video)
-    return {"shortcode": shortcode, "url": f"https://instagram.com/reel/{shortcode}", "author": "dev",
-            "saved_date": "2026-12-01", "video": str(video)}
-
-
-def test_fixture_reel_becomes_one_valid_note_with_index_and_no_media(isolated_config_root, tmp_path):
+def test_fixture_reel_goes_from_downloaded_to_noted_in_the_database_with_no_media(isolated_config_root, tmp_path, monkeypatch):
+    monkeypatch.setattr("reel_notes.cli.Tools", fake_tools)
     kb, work = tmp_path / "kb", tmp_path / "work"
     config = isolated_config_root / "reel-notes" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {kb}\nwork_path: {work}\n")
-    entry = stub_instagram_download(work, "e2e1")
-    manifest = work / "manifest.json"
-    manifest.write_text(json.dumps([entry]))
+    video = work / "downloads" / "e2e1.mp4"
+    video.parent.mkdir(parents=True)
+    shutil.copy(FIXTURE, video)
+    with Store(load_config().db_path) as store:
+        put_reel(store, "e2e1", Status.DOWNLOADED)
 
     assert main(["budget", "spend"]) == 0
-    assert main(["extract", str(manifest)]) == 0
-    bundle = Bundle(**json.loads((work / "bundles" / "e2e1.json").read_text()))
-    stub_note_writer(load_config())(bundle)
-    assert main(["finish", "e2e1"]) == 0
-    assert main(["index"]) == 0
+    assert main(["extract"]) == 0
+    body = tmp_path / "body.md"
+    body.write_text(BODY)
+    assert main(["assemble", "e2e1", str(body)]) == 0
 
-    notes = list((kb / "notes").glob("*.md"))
-    assert len(notes) == 1 and validate_note(notes[0].read_text()) == []
-    assert "Stub Tool" in (kb / "INDEX.md").read_text()
-    assert (kb / "transcripts" / "e2e1.txt").read_text()
-    assert not Path(entry["video"]).exists() and not (work / "e2e1").exists()
+    with Store(load_config().db_path) as store:
+        assert store.get_reel("e2e1").status is Status.NOTED
+        assert store.get_note("e2e1").tool == "Stub Tool"
+        assert store.get_extraction("e2e1").transcript == "brew install ffmpeg"
+        assert [r[0] for r in store.conn.execute("SELECT status FROM status_events WHERE shortcode = 'e2e1' ORDER BY rowid")] == [
+            "saved", "downloaded", "extracted", "noted"]
+    assert not video.exists() and not (work / "e2e1").exists()
     assert main(["check"]) == 0

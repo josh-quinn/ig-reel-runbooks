@@ -1,42 +1,32 @@
-from pathlib import Path
-
-from .kb import slugify
-from .notes import parse_front_matter
+from .kb import note_name, slugify
+from .store import NoteView
 
 
-def _fields(meta: dict) -> str:
-    return (f"area: {meta.get('area', '')}; type: {meta.get('type', '')}; "
-            f"topics: {', '.join(meta.get('topics', []))}; tags: {', '.join(meta.get('tags', []))}")
+def _fields(view: NoteView) -> str:
+    note = view.note
+    return f"area: {note.area}; type: {note.type}; topics: {', '.join(note.topics)}; tags: {', '.join(note.tags)}"
 
 
-def _write_group(directory: Path, groups: dict[str, list[tuple[Path, dict]]]) -> None:
-    directory.mkdir(exist_ok=True)
-    for stale in directory.glob("*.md"):
-        stale.unlink()
-    for name, members in groups.items():
-        body = [f"# {name}", ""] + [f"- [{p.stem}](../notes/{p.name}) - {_fields(meta)}" for p, meta in members]
-        (directory / f"{slugify(name)}.md").write_text("\n".join(body) + "\n")
+def _group_page(name: str, members: list[NoteView]) -> str:
+    body = [f"# {name}", ""]
+    for view in members:
+        file = note_name(view.reel.shortcode, view.note.tool)
+        body.append(f"- [{file.removesuffix('.md')}](../notes/{file}) - {_fields(view)}")
+    return "\n".join(body) + "\n"
 
 
-def build_index(kb: Path) -> None:
-    notes = [(path, parse_front_matter(path.read_text())[0]) for path in sorted((kb / "notes").glob("*.md"))]
+def index_files(views: list[NoteView]) -> dict[str, str]:
+    """INDEX.md, by-tool/ and by-topic/ pages as relative path to text."""
     lines = ["# Reel notes", ""]
-    by_tool: dict[str, list[tuple[Path, dict]]] = {}
-    by_topic: dict[str, list[tuple[Path, dict]]] = {}
-    for path, meta in notes:
-        tool = meta.get("tool", path.stem)
-        lines.append(f"- [{tool}](notes/{path.name}) - {meta.get('summary', '')} ({_fields(meta)})")
-        by_tool.setdefault(tool, []).append((path, meta))
-        for topic in meta.get("topics", []):
-            by_topic.setdefault(topic, []).append((path, meta))
-    (kb / "INDEX.md").write_text("\n".join(lines) + "\n")
-    _write_group(kb / "by-tool", by_tool)
-    _write_group(kb / "by-topic", by_topic)
-
-
-def kb_vocab(kb: Path) -> tuple[list[str], list[str]]:
-    """Topics and tags already used in the KB, so the note writer reuses them."""
-    metas = [parse_front_matter(p.read_text())[0] for p in sorted((kb / "notes").glob("*.md"))]
-    topics = sorted({t for m in metas for t in m.get("topics", [])})
-    tags = sorted({t for m in metas for t in m.get("tags", [])})
-    return topics, tags
+    by_tool: dict[str, list[NoteView]] = {}
+    by_topic: dict[str, list[NoteView]] = {}
+    for view in views:
+        note = view.note
+        lines.append(f"- [{note.tool}](notes/{note_name(view.reel.shortcode, note.tool)}) - {note.summary} ({_fields(view)})")
+        by_tool.setdefault(note.tool, []).append(view)
+        for topic in note.topics:
+            by_topic.setdefault(topic, []).append(view)
+    files = {"INDEX.md": "\n".join(lines) + "\n"}
+    for folder, groups in (("by-tool", by_tool), ("by-topic", by_topic)):
+        files.update({f"{folder}/{slugify(name)}.md": _group_page(name, members) for name, members in groups.items()})
+    return files

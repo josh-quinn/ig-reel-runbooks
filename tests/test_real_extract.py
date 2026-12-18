@@ -1,11 +1,13 @@
 """One unfaked run over the fixture reel: real ffmpeg, mlx-whisper and Apple Vision, no network."""
-import json
 import shutil
 from pathlib import Path
 
 import pytest
 
 from reel_notes.cli import main
+from reel_notes.config import load_config
+from reel_notes.store import Status, Store
+from stubs import put_reel
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 
@@ -16,14 +18,17 @@ def test_fixture_reel_extracts_speech_and_on_screen_command(isolated_config_root
     config = isolated_config_root / "reel-notes" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\nwork_path: {tmp_path / 'work'}\n")
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps([{"shortcode": "fix1", "url": "https://instagram.com/reel/fix1", "video": str(FIXTURE)}]))
+    video = tmp_path / "work" / "downloads" / "fix1.mp4"
+    video.parent.mkdir(parents=True)
+    shutil.copy(FIXTURE, video)
+    with Store(load_config().db_path) as store:
+        put_reel(store, "fix1", Status.DOWNLOADED)
 
-    assert main(["extract", str(manifest)]) == 0
+    assert main(["extract"]) == 0
 
-    transcript = (tmp_path / "kb" / "transcripts" / "fix1.txt").read_text().lower()
-    bundle = json.loads((tmp_path / "work" / "bundles" / "fix1.json").read_text())
-    assert "homebrew" in transcript
-    assert "brew install ffmpeg" in bundle["ocr_text"]
-    assert (tmp_path / "kb" / "thumbs" / "fix1.jpg").read_bytes()[:3] == b"\xff\xd8\xff"
+    with Store(load_config().db_path) as store:
+        extraction = store.get_extraction("fix1")
+    assert "homebrew" in extraction.transcript.lower()
+    assert "brew install ffmpeg" in extraction.ocr_text
+    assert extraction.thumbnail[:3] == b"\xff\xd8\xff"
     assert "avg" in capsys.readouterr().out

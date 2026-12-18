@@ -10,8 +10,12 @@ def slugify(text: str) -> str:
     return slug or "untitled"
 
 
+def note_name(shortcode: str, tool: str) -> str:
+    return f"{shortcode}-{slugify(tool)}.md"
+
+
 def note_path(kb: Path, shortcode: str, tool: str) -> Path:
-    return kb / "notes" / f"{shortcode}-{slugify(tool)}.md"
+    return kb / "notes" / note_name(shortcode, tool)
 
 
 def cleanup_media(cfg: Config, shortcode: str) -> None:
@@ -22,7 +26,7 @@ def cleanup_media(cfg: Config, shortcode: str) -> None:
         video.unlink()
 
 
-ALLOWED = ("notes/*.md", "transcripts/*.txt", "by-tool/*.md", "by-topic/*.md", "thumbs/*.jpg", "site/*.html", "logs/*", "INDEX.md", "processed.json")
+ALLOWED = ("notes/*.md", "transcripts/*.txt", "by-tool/*.md", "by-topic/*.md", "thumbs/*.jpg", "site/*.html", "logs/*", "INDEX.md", "reel-notes.db", "reel-notes.db.bak-*", "reel-notes.db-wal", "reel-notes.db-shm")
 
 
 def scan_kb(kb: Path) -> list[str]:

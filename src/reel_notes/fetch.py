@@ -1,4 +1,4 @@
-"""Download public reels listed in an Instagram data export, with no login, cookies or session.
+"""Import reels from an Instagram data export into the database, then download the saved ones with no login, cookies or session.
 
 Extraction of one reel runs during the pacing pause before the next download, so each reel costs
 max(pause, download + extract) rather than their sum.
@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from .brief import BATCH_SIZE, write_batches, write_briefs
-from .bundle import Bundle, Reel
+from .bundle import Reel
 from .config import Config
-from .ledger import Ledger
-from .pipeline import skip_reel
+from .extract import record_extraction
+from .store import Extraction, ReelRecord, Status, Store
 
 PAUSE_RANGE = (0.7, 1.3)
 
@@ -28,6 +28,7 @@ class Download:
     ok: bool
     rate_limited: bool = False
     error: str = ""
+    unavailable: bool = False  # Instagram withholds the reel from anyone not logged in
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,7 @@ class FetchSummary:
 
 
 Downloader = Callable[[str, Path], Download]
-Extractor = Callable[[Reel, Path], Bundle | None]
+Extractor = Callable[[Reel, Path], Extraction | None]
 
 
 def ytdlp_command(url: str, dest: Path) -> list[str]:
@@ -67,7 +68,9 @@ def ytdlp_command(url: str, dest: Path) -> list[str]:
 def ytdlp_download(url: str, dest: Path) -> Download:
     proc = subprocess.run(ytdlp_command(url, dest), capture_output=True, text=True)
     stderr = proc.stderr.strip()
-    return Download(dest.exists(), "429" in stderr or "rate" in stderr.lower(), stderr[-120:])
+    unavailable = "isn't available to everyone" in stderr
+    limited = not unavailable and ("429" in stderr or "rate" in stderr.lower())
+    return Download(dest.exists(), limited, stderr[-120:], unavailable)
 
 
 def _label(values: list, name: str) -> str:
@@ -90,19 +93,23 @@ def export_reels(export: Path) -> Iterator[Reel]:
                        _label(values, "Caption"), datetime.datetime.fromtimestamp(item["timestamp"]).date().isoformat())
 
 
-def fetch_export(cfg: Config, export, count: int, sleep: float, downloader: Downloader, extract: Extractor,
-                 clock: Clock, executor: Executor, emit: Callable[[str], None] = print,
-                 rand: Callable[[float, float], float] = random.uniform) -> FetchSummary:
-    ledger = Ledger.load(cfg.kb_path)
-    manifest_path = cfg.work_path / "manifest.json"
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else []
-    have = {e["shortcode"] for e in manifest}
-    todo = [r for r in export_reels(export) if r.shortcode not in have and not ledger.done(r.shortcode)][:count]
+def import_export(store: Store, export) -> int:
+    """Record every reel in the export as saved. Reels the database already holds are left alone. No network."""
+    name = Path(export).name
+    return sum(store.add_reel(ReelRecord(r.shortcode, r.url, r.author, r.caption, r.saved_date, source_export=name))
+               for r in export_reels(export))
+
+
+def fetch_reels(cfg: Config, store: Store, count: int, sleep: float, downloader: Downloader, extract: Extractor,
+                clock: Clock, executor: Executor, emit: Callable[[str], None] = print,
+                rand: Callable[[float, float], float] = random.uniform, retry_unavailable: bool = False) -> FetchSummary:
+    wanted = (Status.SAVED, Status.UNAVAILABLE) if retry_unavailable else (Status.SAVED,)
+    todo = store.next_reels(count, wanted)
     (cfg.work_path / "downloads").mkdir(parents=True, exist_ok=True)
     summary, awaiting = FetchSummary(), []
 
     def flush() -> None:
-        for path in write_batches(cfg, write_briefs(cfg, awaiting)):
+        for path in write_batches(cfg, write_briefs(cfg, store, awaiting)):
             emit(f"batch {path}")
         awaiting.clear()
 
@@ -110,19 +117,20 @@ def fetch_export(cfg: Config, export, count: int, sleep: float, downloader: Down
         started = clock.monotonic()
         try:
             return extract(reel, video), clock.monotonic() - started, ""
-        except Exception as err:  # one bad reel must not stop the run; extract can be retried from the manifest
+        except Exception as err:  # one bad reel must not stop the run; `reel-notes extract` retries it from the downloaded status
             return None, 0.0, f"{type(err).__name__}: {err}"
 
     def record(reel: Reel, outcome) -> None:
-        bundle, seconds, error = outcome
+        extraction, seconds, error = outcome
         if error:
             summary.failed += 1
             emit(f"failed {reel.shortcode} extract: {error}")
-        elif bundle is None:
-            skip_reel(cfg, ledger, reel.shortcode)
+        elif extraction is None:
+            record_extraction(cfg, store, reel.shortcode, None)
             summary.skipped += 1
             emit(f"skipped {reel.shortcode}")
         else:
+            record_extraction(cfg, store, reel.shortcode, extraction)
             summary.extracted += 1
             summary.extract_seconds.append(seconds)
             emit(f"extracted {reel.shortcode}")
@@ -137,14 +145,18 @@ def fetch_export(cfg: Config, export, count: int, sleep: float, downloader: Down
         summary.download_seconds.append(clock.monotonic() - started)
         pending = None
         if result.ok:
-            manifest.append({**reel.__dict__, "video": str(video)})
-            manifest_path.write_text(json.dumps(manifest, indent=1))
+            if reel.status is Status.UNAVAILABLE:
+                store.move(reel.shortcode, Status.SAVED)
+            store.move(reel.shortcode, Status.DOWNLOADED)
+            reel = Reel(reel.shortcode, reel.url, reel.author, reel.caption, reel.saved_date)
             summary.fetched += 1
             emit(f"fetched {reel.shortcode}")
             pending = executor.submit(timed_extract, reel, video)
         else:
             summary.failed += 1
             emit(f"failed {reel.shortcode} {result.error}")
+            if result.unavailable and reel.status is not Status.UNAVAILABLE:
+                store.move(reel.shortcode, Status.UNAVAILABLE)
             if result.rate_limited:
                 summary.rate_limited = True
                 emit("rate limited, stopping")

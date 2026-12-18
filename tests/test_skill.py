@@ -24,12 +24,12 @@ def test_every_documented_script_command_exists():
     _, body = parts()
     used = set(re.findall(r"^reel-notes ([\w-]+)", body, re.M))
     assert used and used <= set(COMMANDS)
-    assert {"guard", "budget", "extract", "finish", "index", "check", "status", "regen"} <= used
+    assert {"guard", "budget", "extract", "finish", "index", "check", "status"} <= used
 
 
-def test_skill_documents_sync_status_and_regen():
+def test_skill_documents_sync_and_status():
     _, body = parts()
-    for heading in ("## sync", "## status", "## regen"):
+    for heading in ("## sync", "## status"):
         assert heading in body
 
 

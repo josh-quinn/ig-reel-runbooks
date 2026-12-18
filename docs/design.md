@@ -1,6 +1,6 @@
 # reel-notes: design
 
-Status: draft, awaiting approval. Date: 2026-12-17.
+Status: draft, awaiting approval. Updated 2026-12-18 for the database-backed store (OpenSpec change `reel-store`). Date: 2026-12-17.
 
 ## Intent
 The author saves Instagram reels about GitHub repos and dev tools. They want a local
@@ -14,7 +14,10 @@ on the reels later, not to archive videos.
 - Incremental: new saves are picked up on the next run; nothing is processed twice.
 - Cheap: local transcription and OCR, one small-model call per reel (about 1-2k tokens).
 - Fast: about 10-20 s per reel, unattended; 100 reels in roughly 30 minutes.
-- Claude can query the KB (plain files plus an index; optional read-only MCP later).
+- Claude can query the KB: `reel-notes search`, or the generated notes and index pages (optional read-only MCP later).
+- State is one SQLite database (`db_path`), the single source of truth. Notes, transcripts, thumbnails, index pages and
+  the site are views that `reel-notes build` regenerates; deleting them loses nothing. The old `processed.json` and
+  manifest are no longer read; `reel-notes migrate` imports them once.
 
 ## Non-goals
 - No cloud transcription, no image/vision model calls, no paid scraping services.

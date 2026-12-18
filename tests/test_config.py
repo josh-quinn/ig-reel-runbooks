@@ -33,6 +33,27 @@ def test_tools_config_override(isolated_config_root):
     assert config_file().exists()
 
 
+def test_db_path_defaults_under_kb_path(isolated_config_root, tmp_path):
+    path = config_file()
+    path.parent.mkdir(parents=True)
+    path.write_text(f"kb_path: {tmp_path / 'kb'}\n")
+    assert load_config().db_path == tmp_path / "kb" / "reel-notes.db"
+    assert load_config().db_path == tmp_path / "kb" / "reel-notes.db"
+    assert path.read_text() == f"kb_path: {tmp_path / 'kb'}\n"
+
+
+def test_db_path_default_follows_default_kb_and_is_in_generated_file(isolated_config_root):
+    assert load_config().db_path == Path("~/development/reel-kb").expanduser() / "reel-notes.db"
+    assert "db_path:" in config_file().read_text()
+
+
+def test_explicit_db_path(isolated_config_root, tmp_path):
+    path = config_file()
+    path.parent.mkdir(parents=True)
+    path.write_text(f"db_path: {tmp_path / 'x.db'}\n")
+    assert load_config().db_path == tmp_path / "x.db"
+
+
 def test_custom_kb_path(isolated_config_root, tmp_path):
     path = config_file()
     path.parent.mkdir(parents=True)

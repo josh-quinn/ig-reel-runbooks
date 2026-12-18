@@ -3,13 +3,13 @@
 A writer reads one batch file, then the shared rules and each reel's brief, and writes one BODY file per
 reel. Every file stays under MAX_BRIEF_CHARS so the harness's file reader returns it whole.
 """
-import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .bundle import Bundle, Reel, build_bundle
 from .config import Config
-from .index import kb_vocab
+from .store import Store
 from .taxonomy import load_taxonomy
 
 MAX_BRIEF_CHARS = 3800  # measured 2026-12-18: a subagent Read returns 4 KB whole, cuts 8 KB and up; see design.md
@@ -120,18 +120,25 @@ def reel_parts(bundle: dict) -> list[str]:
     return [f"{part}\n\n(part {i} of {len(parts)})" for i, part in enumerate(parts, 1)]
 
 
-def write_briefs(cfg: Config, shortcodes: list[str]) -> BriefSet:
+def _stored_bundle(store: Store, shortcode: str) -> Bundle:
+    reel, extraction = store.get_reel(shortcode), store.get_extraction(shortcode)
+    if reel is None or extraction is None:
+        raise KeyError(shortcode)
+    return build_bundle(Reel(shortcode, reel.url, reel.author, reel.caption, reel.saved_date),
+                        extraction.transcript, extraction.ocr_text.splitlines())
+
+
+def write_briefs(cfg: Config, store: Store, shortcodes: list[str]) -> BriefSet:
     briefs = cfg.work_path / "briefs"
     briefs.mkdir(parents=True, exist_ok=True)
     taxonomy = load_taxonomy()
-    topics, tags = kb_vocab(cfg.kb_path)
+    topics, tags = store.vocab()
     rules = briefs / "rules.md"
     rules.write_text(RULES.format(bodies=cfg.work_path / "bodies", areas=", ".join(taxonomy.areas),
                                   types=", ".join(taxonomy.types), topics=_fit(topics), tags=_fit(tags)))
     reels = {}
     for shortcode in shortcodes:
-        bundle = json.loads((cfg.work_path / "bundles" / f"{shortcode}.json").read_text())
-        parts = reel_parts(bundle)
+        parts = reel_parts(asdict(_stored_bundle(store, shortcode)))
         names = [f"{shortcode}.md"] if len(parts) == 1 else [f"{shortcode}-p{i}.md" for i in range(1, len(parts) + 1)]
         for name, part in zip(names, parts):
             (briefs / name).write_text(part)

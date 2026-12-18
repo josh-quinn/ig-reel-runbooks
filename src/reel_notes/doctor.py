@@ -1,5 +1,6 @@
 import platform
 import shutil
+import sqlite3
 from dataclasses import dataclass
 from typing import Callable
 
@@ -29,12 +30,22 @@ TOOLS = (
 )
 
 
+def has_fts5() -> bool:
+    try:
+        sqlite3.connect(":memory:").execute("CREATE VIRTUAL TABLE probe USING fts5(x)")
+    except sqlite3.OperationalError:
+        return False
+    return True
+
+
 def run_checks(which: Callable[[str], str | None] | None = None,
-               system: tuple[str, str] | None = None) -> list[Check]:
+               system: tuple[str, str] | None = None,
+               fts5: Callable[[], bool] = has_fts5) -> list[Check]:
     which = which or shutil.which
     os_name, arch = system or (platform.system(), platform.machine())
     checks = [Check("apple-silicon-mac", (os_name, arch) == ("Darwin", "arm64"), True,
                     "needs a Mac with Apple Silicon (mlx-whisper and Apple Vision OCR)")]
+    checks.append(Check("sqlite-fts5", fts5(), True, "needs a Python whose SQLite has FTS5 (search uses it); reinstall Python, e.g. with uv"))
     checks += [Check(t.name, which(t.name) is not None, t.required, t.hint) for t in TOOLS]
     return checks
 

@@ -1,17 +1,15 @@
-import json
 import logging
+from dataclasses import asdict
 
-from reel_notes.bundle import MAX_INPUT_CHARS, Bundle, Reel, build_bundle, write_bundle
+from reel_notes.bundle import MAX_INPUT_CHARS, Bundle, Reel, build_bundle
 
 REEL = Reel(shortcode="abc123", url="https://instagram.com/reel/abc123", author="dev", caption="cool tool",
             saved_date="2026-12-01")
 
 
-def test_bundle_has_all_keys_with_empty_values(tmp_path):
+def test_bundle_has_all_keys_with_empty_values():
     bundle = build_bundle(Reel(shortcode="abc123"), transcript="spoken words", ocr_lines=[])
-    path = write_bundle(bundle, tmp_path)
-    data = json.loads(path.read_text())
-    assert data == {"shortcode": "abc123", "url": "", "author": "", "caption": "", "saved_date": "",
+    assert asdict(bundle) == {"shortcode": "abc123", "url": "", "author": "", "caption": "", "saved_date": "",
                     "transcript": "spoken words", "ocr_text": ""}
 
 

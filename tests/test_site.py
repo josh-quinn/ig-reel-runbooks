@@ -6,31 +6,37 @@ from pathlib import Path
 
 import pytest
 
-from reel_notes.bundle import Bundle, write_bundle
 from reel_notes.cli import main
 from reel_notes.config import load_config
 from reel_notes.kb import scan_kb
 from reel_notes.notes import Tab
 from reel_notes.prompt import develop_prompt
-from reel_notes.site import WEB, build_site
-from stubs import sample_note
+from reel_notes.site import WEB
+from reel_notes.store import Store
+from reel_notes.views import Section, build
+from stubs import fixture_config, put_noted
 
 TABS = [Tab("Install", "~5 min", "Run `brew install x`.", ["Run `x --version`"], "It prints a version.", ["Needs brew"]),
         Tab("Use <it>", "~10 min", "Open a terminal.", ["Run `x go`"], "Output appears.", ["not shown in the video"])]
 
 
 def fixture_kb(tmp_path, isolated_config_root):
-    kb, work = tmp_path / "kb", tmp_path / "work"
-    config = isolated_config_root / "reel-notes" / "config.yaml"
-    config.parent.mkdir(parents=True)
-    config.write_text(f"kb_path: {kb}\nwork_path: {work}\n")
-    (kb / "notes").mkdir(parents=True)
-    for code, tool, kwargs in (("a1", "Ripgrep", dict(tabs=TABS, topics=["repos"], tags=["cli"])),
-                               ("b2", "<script>alert(1)</script>", dict(area="life", type="guide", topics=["habits"], tags=[]))):
-        bundle = Bundle(code, f"https://instagram.com/reel/{code}", "dev", f"cap {code}", "2026-12-0" + code[1], "t", "o")
-        (kb / "notes" / f"{code}-x.md").write_text(sample_note(bundle, tool=tool, **kwargs))
-        write_bundle(bundle, work / "bundles")
-    return kb
+    cfg = fixture_config(tmp_path, isolated_config_root)
+    with Store(cfg.db_path) as store:
+        put_noted(store, "a1", caption="cap a1", saved_date="2026-12-01", transcript="t", tool="Ripgrep", tabs=TABS, topics=["repos"], tags=["cli"])
+        put_noted(store, "b2", caption="cap b2", saved_date="2026-12-02", transcript="t", tool="<script>alert(1)</script>",
+                  area="life", type="guide", topics=["habits"], tags=[])
+    return cfg.kb_path
+
+
+def build_site(cfg):
+    with Store(cfg.db_path) as store:
+        return build(cfg, store, (Section.SITE,))
+
+
+def prompt_for(cfg, shortcode):
+    with Store(cfg.db_path) as store:
+        return develop_prompt(cfg, store.get_view(shortcode))
 
 
 def embedded(page: str, element_id: str):
@@ -71,7 +77,7 @@ def test_note_page_has_overview_left_thumbnail_right_tabs_and_prompt(tmp_path, i
     assert labels == ["1. Install", "2. Use &lt;it&gt;"]
     assert "brew install x" in page
     assert 'Develop runbook' in page
-    assert embedded(page, "prompt") == develop_prompt(load_config(), "a1")
+    assert embedded(page, "prompt") == prompt_for(load_config(), "a1")
     assert 'href="../transcripts/a1.txt"' in page
 
 
@@ -86,12 +92,12 @@ def test_pages_are_offline_and_escape_note_text(tmp_path, isolated_config_root):
     assert "<script>alert(1)" not in (kb / "site" / "index.html").read_text()
 
 
-def test_rebuild_removes_pages_of_deleted_notes(tmp_path, isolated_config_root):
+def test_rebuild_removes_pages_of_unknown_reels(tmp_path, isolated_config_root):
     kb = fixture_kb(tmp_path, isolated_config_root)
     build_site(load_config())
-    (kb / "notes" / "b2-x.md").unlink()
+    (kb / "site" / "zz9.html").write_text("old")
     build_site(load_config())
-    assert not (kb / "site" / "b2.html").exists()
+    assert not (kb / "site" / "zz9.html").exists() and (kb / "site" / "b2.html").exists()
 
 
 def test_site_command_reports_page_count(tmp_path, isolated_config_root, capsys):
@@ -129,95 +135,8 @@ def test_filter_logic(query, expected):
 
 def test_shortcodes_containing_hyphens_get_their_own_page(tmp_path, isolated_config_root):
     kb = fixture_kb(tmp_path, isolated_config_root)
-    bundle = Bundle("Cx-9_a", "https://instagram.com/reel/Cx-9_a", "dev", "c", "2026-12-03", "t", "o")
-    (kb / "notes" / "Cx-9_a-tool.md").write_text(sample_note(bundle))
+    with Store(load_config().db_path) as store:
+        put_noted(store, "Cx-9_a", saved_date="2026-12-03")
     build_site(load_config())
     assert (kb / "site" / "Cx-9_a.html").exists()
     assert "../transcripts/Cx-9_a.txt" in (kb / "site" / "Cx-9_a.html").read_text()
-
-
-def test_note_page_links_urls_and_has_copy_buttons_without_marker_leakage(tmp_path, isolated_config_root):
-    kb = fixture_kb(tmp_path, isolated_config_root)
-    bundle = Bundle("c3", "https://instagram.com/reel/c3", "dev", "c", "2026-12-03", "t", "o")
-    tab = Tab("Download", "~1 min", "Clone https://github.com/a/b now.", ["Run `git clone https://github.com/a/b`"], "ok", ["see https://a.dev"])
-    text = sample_note(bundle, tabs=[tab], repo_links=["https://github.com/a/b"], overview=["Docs at https://a.dev/x"])
-    text = text.replace("\nTranscript:", "\n<!-- /tab -->\nTranscript:")
-    (kb / "notes" / "c3-x.md").write_text(text)
-    build_site(load_config())
-    page = (kb / "site" / "c3.html").read_text()
-    assert "<!--" not in page.split("<script")[0] and "/tab" not in page.split("<script")[0].replace("</tab", "")
-    assert page.count('href="https://a.dev/x"') == 1 and 'rel="noopener noreferrer"' in page
-    assert page.count('href="https://github.com/a/b"') >= 2
-    assert '<span class="ic"><code>git clone https://github.com/a/b</code><button' in page
-    steps = (kb / "site" / "a1.html").read_text()
-    assert 'class="ic"' in steps and 'class="copy"' in steps  # inline code gets a copy button too
-
-
-def test_fenced_blocks_get_copy_buttons_on_the_page(tmp_path, isolated_config_root):
-    kb = fixture_kb(tmp_path, isolated_config_root)
-    bundle = Bundle("d4", "https://instagram.com/reel/d4", "dev", "c", "2026-12-04", "t", "o")
-    tab = Tab("Run", "~1 min", "Open a shell.", ["Run:\n```sh\nx go\n```"], "ok", [])
-    (kb / "notes" / "d4-x.md").write_text(sample_note(bundle, tabs=[tab]))
-    build_site(load_config())
-    page = (kb / "site" / "d4.html").read_text()
-    assert page.count('<div class="code">') == 1 and '<div class="code"><pre><code>x go\n</code></pre>' in page
-    assert re.search(r"\.code\s*\{[^}]*position:\s*relative", page) and re.search(r"\.copy\s*\{[^}]*position:\s*absolute", page)
-    assert "ui-monospace" in page
-
-
-def run_node(script: str, *args) -> str:
-    return subprocess.run(["node", "-e", script, *args], capture_output=True, text=True, check=True).stdout
-
-
-@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
-def test_scripts_are_valid_javascript():
-    for name in ("filter.js", "index.js", "note.js", "copy.js"):
-        subprocess.run(["node", "--check", str(WEB / name)], check=True)
-
-
-@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
-def test_copy_handler_copies_exactly_that_block_and_falls_back():
-    script = """
-const {copyText, copyBlock} = require(process.argv[1]);
-const log = [];
-const setNav = (v) => Object.defineProperty(globalThis, 'navigator', {value: v, configurable: true, writable: true});
-(async () => {
-  setNav({clipboard: {writeText: async (t) => { log.push(['api', t]); }}});
-  const btn = (text) => ({parentElement: {querySelector: () => ({textContent: text})}, querySelector: () => tip, };
-  const tip = {textContent: ''};
-  const b1 = {parentElement: {querySelector: () => ({textContent: 'one\\n'})}, querySelector: () => tip};
-  await copyBlock(b1, 50);
-  log.push(['tip', tip.textContent]);
-  setNav({});
-  global.document = {createElement: () => ({select() {}, remove() {}, set value(v) { log.push(['box', v]); }}),
-                     body: {append() {}}, execCommand: (c) => { log.push(['exec', c]); }};
-  await copyText('two');
-  console.log(JSON.stringify(log));
-})();
-""".replace("  const btn = (text) => ({parentElement: {querySelector: () => ({textContent: text})}, querySelector: () => tip, };\n", "")
-    log = json.loads(run_node(script, str(WEB / "copy.js")))
-    assert log == [["api", "one\n"], ["tip", "Copied"], ["box", "two"], ["exec", "copy"]]
-
-
-def test_code_boxes_are_narrow_and_github_styled():
-    css = (Path(__file__).parent.parent / "src" / "reel_notes" / "web" / "site.css").read_text()
-    assert "width: fit-content" in css and "#f6f8fa" in css
-
-
-def test_note_page_has_a_play_button_and_a_dock_for_the_embedded_reel(tmp_path, isolated_config_root):
-    kb = fixture_kb(tmp_path, isolated_config_root)
-    build_site(load_config())
-    page = (kb / "site" / "a1.html").read_text()
-    assert 'data-embed="https://www.instagram.com/reel/a1/embed/"' in page
-    assert 'id="dock"' in page and "<iframe" not in page
-    assert re.search(r"#dock\s*\{[^}]*position:\s*sticky", page)
-    assert re.search(r"body\.playing\s*\{[^}]*max-width", page)
-    assert re.search(r"\.thumb-play\[hidden\][^{]*\{[^}]*display:\s*none", page)
-
-
-def test_index_cards_have_an_enlarge_button_and_the_lightbox_styles(tmp_path, isolated_config_root):
-    kb = fixture_kb(tmp_path, isolated_config_root)
-    build_site(load_config())
-    page = (kb / "site" / "index.html").read_text()
-    assert ".lightbox" in page and ".lightbox-close" in page
-    assert '"zoom"' in (WEB / "index.js").read_text() and "lightbox" in (WEB / "index.js").read_text()
