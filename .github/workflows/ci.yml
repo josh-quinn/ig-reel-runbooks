@@ -1,0 +1,32 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest   # Apple Silicon: mlx-whisper and Apple Vision need it
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: brew install ffmpeg
+      - run: uv tool install mlx-whisper
+      - run: uv sync --locked
+      - run: uv run pytest -q
+  security:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Known vulnerabilities in locked dependencies
+        run: |
+          uv export --no-hashes --no-emit-project -q > requirements.txt
+          uvx pip-audit -r requirements.txt --no-deps --disable-pip
+      - name: Static security scan
+        run: uvx bandit -r src -q
+      - name: Secret scan
+        run: |
+          brew install gitleaks
+          gitleaks git . --no-banner --redact

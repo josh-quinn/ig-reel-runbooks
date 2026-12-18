@@ -1,0 +1,20 @@
+# Never commit sessions, media, transcripts or the KB
+.env
+*.sqlite3
+work/
+sessions/
+__pycache__/
+.venv/
+media/
+frames/
+cookies.json
+*.mp4
+!tests/fixtures/*.mp4
+data/
+
+# Private working notes and tool state, not for the public repo
+HANDOFF.md
+.claude/
+.audit/
+todo.md
+.archify/

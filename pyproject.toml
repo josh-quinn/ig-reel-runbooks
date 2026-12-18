@@ -1,0 +1,34 @@
+[project]
+name = "reel-notes"
+version = "0.1.0"
+description = "Turn saved Instagram reels into a local, searchable knowledge base of mini runbooks"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["instagram", "knowledge-base", "whisper", "ocr", "runbook"]
+classifiers = [
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "ocrmac>=1.0.1; sys_platform == 'darwin'",
+    "pyyaml>=6",
+]
+
+[project.scripts]
+reel-notes = "reel_notes.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/reel_notes"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
