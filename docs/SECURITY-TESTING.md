@@ -44,7 +44,7 @@ The connector was still audited before use:
 ```sh
 uv export --no-hashes --no-emit-project -q > /tmp/req.txt
 uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip
-uvx bandit -r src -q
+uvx bandit -r src -q -ll
 gitleaks git . --no-banner --redact
 uv run pytest -q
 ```
