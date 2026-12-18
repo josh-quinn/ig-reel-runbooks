@@ -60,11 +60,15 @@ confirm everything is found. The first transcription downloads the Whisper model
 Then, in five commands:
 
 ```sh
-reel-notes import path/to/saved_posts.json   # 1. record your saved reels (no download yet)
-reel-notes fetch --count 10                  # 2. download and extract the 10 newest
+# 1. record your saved reels (no download yet)
+reel-notes import path/to/saved_posts.json
+# 2. download and extract the 10 newest
+reel-notes fetch --count 10
 # 3. ask Claude Code to write the notes (the reel-notes skill drives briefs and writers)
-reel-notes build                             # 4. write notes, index and site from the database
-reel-notes search docker                     # 5. find a runbook
+# 4. write notes, index and site from the database
+reel-notes build
+# 5. find a runbook
+reel-notes search docker
 ```
 
 New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step at a time, with a diagram.
@@ -85,14 +89,17 @@ New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step 
 
 ```mermaid
 flowchart LR
-    A[Instagram export] -->|import| D[(reel-notes.db)]
-    D -->|fetch: yt-dlp, no login| V[video]
-    V -->|extract: ffmpeg, Whisper, Apple OCR| D
-    D -->|brief| W[Haiku writers]
-    W -->|assemble: validate| D
-    D -->|build| S[notes, index, site]
-    D -->|search| C[you or Claude]
+    A[Instagram export] --> B(import)
+    B --> C(fetch)
+    C --> D(extract)
+    D --> E(write notes)
+    E --> F(assemble)
+    F --> G(build)
+    G --> H[notes, index, site]
 ```
+
+Every step reads and writes `reel-notes.db`. Fetch uses yt-dlp, extract uses ffmpeg, Whisper and Apple OCR, and the
+notes are written by Haiku writers inside Claude Code.
 
 1. **Import** reads your Instagram data export and records each reel as `saved`.
 2. **Fetch** downloads reels with yt-dlp, politely paced, without logging in.
