@@ -1,15 +1,15 @@
-import re
 import hashlib
 import json
+import re
 import sqlite3
+
+from stubs import fixture_config, sample_note
 
 from reel_notes.bundle import Bundle
 from reel_notes.cli import main
-from reel_notes.config import load_config
 from reel_notes.migrate import read_legacy
 from reel_notes.notes import validate_note
 from reel_notes.store import Status, Store
-from stubs import fixture_config, sample_note
 
 NOTED = "Ab-9_x"  # shortcodes may hold - and _
 URL = "https://www.instagram.com/reel/{}/"

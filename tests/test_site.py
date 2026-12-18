@@ -2,9 +2,9 @@ import json
 import re
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
+from stubs import fixture_config, put_noted
 
 from reel_notes.cli import main
 from reel_notes.config import load_config
@@ -14,7 +14,6 @@ from reel_notes.prompt import develop_prompt
 from reel_notes.site import WEB
 from reel_notes.store import Store
 from reel_notes.views import Section, build
-from stubs import fixture_config, put_noted
 
 TABS = [Tab("Install", "~5 min", "Run `brew install x`.", ["Run `x --version`"], "It prints a version.", ["Needs brew"]),
         Tab("Use <it>", "~10 min", "Open a terminal.", ["Run `x go`"], "Output appears.", ["not shown in the video"])]

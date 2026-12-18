@@ -1,8 +1,9 @@
+from stubs import put_reel
+
 from reel_notes.brief import BATCH_SIZE, MAX_BRIEF_CHARS, write_batches, write_briefs
 from reel_notes.cli import main
 from reel_notes.config import load_config
 from reel_notes.store import Status, Store
-from stubs import put_reel
 
 
 def make_cfg(isolated_config_root, tmp_path):

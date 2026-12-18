@@ -3,11 +3,11 @@ import shutil
 from pathlib import Path
 
 import pytest
+from stubs import put_reel
 
 from reel_notes.cli import main
 from reel_notes.config import load_config
 from reel_notes.store import Status, Store
-from stubs import put_reel
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 

@@ -1,7 +1,8 @@
+from stubs import fixture_config, put_noted
+
 from reel_notes.cli import main
 from reel_notes.search import SearchFilters, search
 from reel_notes.store import Store
-from stubs import fixture_config, put_noted
 
 
 def seeded(store):

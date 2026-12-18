@@ -258,7 +258,7 @@ class Store:
             self.conn.execute("INSERT INTO reels VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                               (reel.shortcode, reel.url, reel.author, reel.caption, reel.saved_date, reel.status, at, reel.source_export))
             self.conn.execute("INSERT INTO status_events VALUES (?, ?, ?)", (reel.shortcode, route[0], at))
-            for current, target in zip(route, route[1:]):
+            for current, target in zip(route, route[1:], strict=False):
                 advance(current, target)
                 self.conn.execute("INSERT INTO status_events VALUES (?, ?, ?)", (reel.shortcode, target, at))
             if extraction:

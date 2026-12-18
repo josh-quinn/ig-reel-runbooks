@@ -2,27 +2,26 @@ import argparse
 import logging
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-
-from concurrent.futures import ThreadPoolExecutor
 
 from .assemble import AssembleError, assemble_note
 from .brief import write_batches, write_briefs
 from .bundle import Reel
 from .config import config_file, load_config
+from .doctor import report, run_checks
 from .extract import Tools, extract_batch, extract_reel
 from .fetch import Clock, fetch_reels, import_export, ytdlp_download
 from .guard import Budget, ConnectorNotPinned, check_connector
 from .kb import note_path, scan_kb
 from .migrate import migrate
 from .notes import TEMPLATE
+from .prompt import develop_prompt
 from .search import SearchFilters, search
 from .store import Status, Store, check_database
 from .taxonomy import load_taxonomy
-from .prompt import develop_prompt
 from .views import Section, build
-from .doctor import report, run_checks
 
 
 def cmd_config(args) -> int:
@@ -56,7 +55,7 @@ def cmd_extract(args) -> int:
         reels = store.next_reels(-1, (Status.DOWNLOADED,))  # -1: no limit
         items = [(Reel(r.shortcode, r.url, r.author, r.caption, r.saved_date), cfg.work_path / "downloads" / f"{r.shortcode}.mp4")
                  for r in reels]
-        for reel, video in (i for i in items if not i[1].exists()):
+        for reel, _video in (i for i in items if not i[1].exists()):
             print(f"no video for {reel.shortcode}; fetch it again", file=sys.stderr)
         result = extract_batch([i for i in items if i[1].exists()], cfg, Tools(), store)
     for shortcode in result.extracted:

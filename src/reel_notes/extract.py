@@ -1,7 +1,7 @@
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from . import adapters
 from .bundle import Reel, build_bundle

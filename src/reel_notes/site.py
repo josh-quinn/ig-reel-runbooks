@@ -93,6 +93,6 @@ def index_page(entries: list[NoteEntry]) -> str:
 def site_files(cfg: Config, views: list[NoteView]) -> dict[str, str]:
     """index.html plus one page per note, as path under the KB to text."""
     entries = [_entry(view) for view in views]
-    files = {f"site/{e.page}": note_page(e, v, develop_prompt(cfg, v)) for e, v in zip(entries, views)}
+    files = {f"site/{e.page}": note_page(e, v, develop_prompt(cfg, v)) for e, v in zip(entries, views, strict=True)}
     files["site/index.html"] = index_page(entries)
     return files

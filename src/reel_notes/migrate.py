@@ -6,6 +6,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
+
 import yaml
 
 from .config import Config
@@ -87,7 +88,7 @@ def read_legacy(cfg: Config) -> list[LegacyReel]:
         warnings = [f"{code}: {problem}" for problem in validate_note(note)] if note else []
         if ledger.get(code) == "noted" and note is None:
             warnings.append(f"{code}: ledger says noted but no note file was found; recorded as {status}")
-        pick = lambda key: str(meta.get(key) or bundle.get(key) or entry.get(key) or "")  # noqa: E731
+        pick = lambda key, meta=meta, bundle=bundle, entry=entry: str(meta.get(key) or bundle.get(key) or entry.get(key) or "")  # noqa: E731
         reels.append(LegacyReel(
             code, meta.get("source_url") or bundle.get("url") or entry.get("url") or f"https://www.instagram.com/reel/{code}/",
             pick("author"), str(bundle.get("caption") or entry.get("caption") or ""), pick("saved_date"), status,
