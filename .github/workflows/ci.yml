@@ -14,6 +14,8 @@ jobs:
       - run: brew install ffmpeg
       - run: uv tool install mlx-whisper
       - run: uv sync --locked
+      - name: Lint (warnings fail the build)
+        run: uvx ruff@0.17.8 check src tests
       - run: uv run pytest -q
   security:
     runs-on: macos-latest
