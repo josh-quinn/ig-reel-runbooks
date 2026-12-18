@@ -1,11 +1,12 @@
 from dataclasses import replace
 from pathlib import Path
 
+from stubs import fake_thumbnail, put_reel
+
 from reel_notes.bundle import Reel
 from reel_notes.config import load_config
 from reel_notes.extract import Tools, extract_batch, extract_reel, record_extraction
 from reel_notes.store import Extraction, Status, Store
-from stubs import fake_thumbnail, put_reel
 
 
 def fake_tools(transcript="spoken", ocr="on screen"):

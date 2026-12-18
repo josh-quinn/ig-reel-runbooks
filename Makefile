@@ -1,6 +1,8 @@
-.PHONY: hooks test security check
+.PHONY: hooks lint test security check
 hooks:  ## enable the git hooks for this clone
 	git config core.hooksPath .githooks
+lint:  ## ruff, as in CI
+	uvx ruff@0.17.8 check src tests
 test:  ## run the test suite
 	uv run pytest -q
 security:  ## what the CI security job runs
@@ -8,4 +10,4 @@ security:  ## what the CI security job runs
 	uvx pip-audit -r /tmp/reel-notes-requirements.txt --no-deps --disable-pip
 	uvx bandit -r src -q -ll
 	gitleaks git . --no-banner --redact
-check: test security  ## everything CI runs
+check: lint test security  ## everything CI runs

@@ -1,8 +1,7 @@
 import subprocess
+from dataclasses import fields
 
 import pytest
-
-from dataclasses import fields
 
 from reel_notes.config import DEFAULT_YAML, Config
 from reel_notes.guard import Budget, ConnectorNotPinned, check_connector

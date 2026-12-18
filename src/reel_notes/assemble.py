@@ -43,7 +43,7 @@ def fold_overview(body: str) -> str:
     if not sep or not sep2:
         return body
     lines = overview.rstrip("\n").split("\n")
-    bullets = [l for l in lines if l.startswith("- ")]
+    bullets = [line for line in lines if line.startswith("- ")]
     if len(bullets) <= 5:
         return body
     folded = bullets[:4] + ["; ".join([bullets[4]] + [b[2:] for b in bullets[5:]])]

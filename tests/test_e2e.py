@@ -2,12 +2,13 @@
 import shutil
 from pathlib import Path
 
-from reel_notes.cli import main
-from reel_notes.store import Status, Store
-from reel_notes.config import load_config
 from stubs import put_reel
 from test_assemble import BODY
 from test_cli import fake_tools
+
+from reel_notes.cli import main
+from reel_notes.config import load_config
+from reel_notes.store import Status, Store
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 

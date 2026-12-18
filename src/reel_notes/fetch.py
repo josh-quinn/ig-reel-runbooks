@@ -9,10 +9,10 @@ import random
 import re
 import subprocess
 import time
+from collections.abc import Callable, Iterator
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator
 
 from .brief import BATCH_SIZE, write_batches, write_briefs
 from .bundle import Reel

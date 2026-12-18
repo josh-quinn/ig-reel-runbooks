@@ -1,11 +1,12 @@
 from pathlib import Path
 
+from stubs import fake_thumbnail, put_reel
+from test_assemble import BODY
+
 from reel_notes.cli import COMMANDS, main
 from reel_notes.config import load_config
 from reel_notes.extract import Tools
 from reel_notes.store import Status, Store
-from test_assemble import BODY
-from stubs import fake_thumbnail, put_reel
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 

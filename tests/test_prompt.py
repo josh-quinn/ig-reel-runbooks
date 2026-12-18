@@ -1,8 +1,8 @@
+from stubs import fixture_config, put_noted
+
 from reel_notes.cli import main
-from reel_notes.config import load_config
 from reel_notes.prompt import develop_prompt
 from reel_notes.store import Store
-from stubs import fixture_config, put_noted
 
 
 def fixture_note(tmp_path, isolated_config_root):

@@ -270,7 +270,7 @@ def test_fetch_command_wires_count_sleep_and_retry(isolated_config_root, tmp_pat
 
 
 def test_fetch_export_command_imports_then_fetches(isolated_config_root, tmp_path, monkeypatch):
-    cfg = setup(isolated_config_root, tmp_path)
+    setup(isolated_config_root, tmp_path)
     seen = {}
 
     def fake(cfg, store, count, sleep, *args, **kw):

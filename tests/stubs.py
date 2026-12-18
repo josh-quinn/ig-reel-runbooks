@@ -3,7 +3,6 @@ from reel_notes.config import load_config
 from reel_notes.notes import Tab, parse_note, render_note
 from reel_notes.store import Extraction, NoteRecord, ReelRecord, Status
 
-
 STUB_TAB = Tab("Try it", "~5 min", "Run `stub`.", ["Run `stub --help`."], "It prints help.", ["not shown in the video"])
 
 

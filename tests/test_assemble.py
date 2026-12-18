@@ -1,10 +1,10 @@
 import pytest
+from stubs import put_reel
 
 from reel_notes.assemble import AssembleError, assemble_note, find_repo_links
 from reel_notes.cli import main
 from reel_notes.config import load_config
 from reel_notes.store import Status, Store
-from stubs import put_reel
 
 BODY = """---
 tool: Stub Tool
@@ -143,7 +143,7 @@ def test_assemble_command_prints_errors_and_finish_points_to_it(isolated_config_
 def test_summary_with_a_colon_is_accepted(isolated_config_root, tmp_path):
     cfg = setup(isolated_config_root, tmp_path)
     lines = BODY.splitlines()
-    lines = [("summary: A repo with two tips: keep context small, review with another model" if l.startswith("summary:") else l) for l in lines]
+    lines = [("summary: A repo with two tips: keep context small, review with another model" if line.startswith("summary:") else line) for line in lines]
     assert "two tips: keep context small" in assemble(cfg, body_file(tmp_path, "\n".join(lines) + "\n")).summary
 
 

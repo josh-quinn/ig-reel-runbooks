@@ -1,11 +1,12 @@
 import os
 
+from stubs import fixture_config, put_noted, put_reel
+
 from reel_notes.cli import main
 from reel_notes.kb import scan_kb
 from reel_notes.notes import Tab
 from reel_notes.store import Status, Store
 from reel_notes.views import Section, build
-from stubs import fixture_config, put_noted, put_reel
 
 TABS = [Tab("Install", "~5 min", "Run `brew install x`.", ["Run `x --version`"], "It prints a version.", ["Needs brew"]),
         Tab("Use it", "~10 min", "Open a terminal.", ["Run `x go`", "Read the output"], "Output appears.", ["not shown in the video"])]

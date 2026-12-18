@@ -140,7 +140,7 @@ def write_briefs(cfg: Config, store: Store, shortcodes: list[str]) -> BriefSet:
     for shortcode in shortcodes:
         parts = reel_parts(asdict(_stored_bundle(store, shortcode)))
         names = [f"{shortcode}.md"] if len(parts) == 1 else [f"{shortcode}-p{i}.md" for i in range(1, len(parts) + 1)]
-        for name, part in zip(names, parts):
+        for name, part in zip(names, parts, strict=True):
             (briefs / name).write_text(part)
         reels[shortcode] = [briefs / name for name in names]
     return BriefSet(rules, reels)

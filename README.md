@@ -232,6 +232,12 @@ estimate, a first action, numbered steps, a check and gotchas. Areas and types c
 tags are open and reused from the KB. Thumbnails are kept in the database and written to `<kb>/thumbs/<shortcode>.jpg` by `build`. Notes must not contain HTML comment markers
 (validation rejects them). On the site, bare URLs become links and every fenced block is a narrow code box with a copy icon.
 
+## Feedback
+
+Found a bug or want a feature? Open an [issue](https://github.com/josh-quinn/reel-notes/issues/new/choose). Report a security
+problem privately through a [security advisory](https://github.com/josh-quinn/reel-notes/security/advisories/new), as described in
+[SECURITY.md](SECURITY.md). To contribute code, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Development
 
 ```sh
