@@ -1,21 +1,75 @@
+<div align="center">
+
 # reel-notes
 
-A local knowledge base of saved Instagram reels: one markdown note per reel, searchable by Claude.
-Transcription and OCR run on this machine; notes are written by a small model inside Claude Code.
-New here? Read [docs/START-HERE.md](docs/START-HERE.md) (short, step by step, with a diagram).
+**Turn the Instagram reels you save into a searchable library of ready-to-run runbooks.**
 
-## Install (5 minutes)
+Saved a reel about a GitHub repo, a dev tool or a good idea, and never got back to it?
+`reel-notes` listens to it, reads the on-screen text and writes the steps down, so trying it takes minutes.
+
+[![CI](https://github.com/josh-quinn/reel-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/josh-quinn/reel-notes/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)](#install)
+[![uv](https://img.shields.io/badge/packaged%20with-uv-DE5FE9)](https://docs.astral.sh/uv/)
+[![SQLite](https://img.shields.io/badge/state-one%20SQLite%20file-003B57?logo=sqlite&logoColor=white)](#one-database-everything-else-is-a-view)
+[![Tests: 206](https://img.shields.io/badge/tests-206%20passing-brightgreen)](tests)
+[![No login](https://img.shields.io/badge/Instagram-no%20login%20or%20cookies-success)](SECURITY.md)
+
+[Quick start](#quick-start) ·
+[How it works](#how-it-works) ·
+[Commands](#commands) ·
+[Security](#security) ·
+[Step-by-step guide](docs/START-HERE.md)
+
+<br>
+
+<a href="docs/architecture.html"><img src="docs/architecture.svg" alt="reel-notes architecture: Instagram export to one SQLite database, then generated notes, index and site" width="640"></a>
+
+</div>
+
+## Why
+
+You save reels to try things later. Later, digging them out on a phone, pausing to copy a command and
+hunting for the repo is the part that never happens. `reel-notes` does that work once, ahead of time.
+
+| | |
+| --- | --- |
+| **A runbook per reel** | One tab per repo, tool or action, each with a time estimate, a first action, numbered steps, a check and gotchas. |
+| **Local and cheap** | Download, speech to text and OCR run on your Mac. Only note writing uses a small model, about 8k tokens per note. |
+| **Searchable** | Ranked full-text search by word, area, topic, type, tag, creator and saved date, from the terminal or a static site. |
+| **Resumable** | Every reel has one status in one database. Re-run any step, import any export, nothing is done twice. |
+| **Private** | No Instagram login, no cookies, no write actions. Your notes and database stay on your machine. |
+| **Claude-ready** | Claude can search the notes and turn any runbook into a fuller one with `develop-prompt`. |
+
+Built and run against a real library of 255 saved reels.
+
+## Quick start
 
 You need a Mac with Apple Silicon and [Homebrew](https://brew.sh). Claude Code is needed only to write the notes.
 
 ```sh
-git clone https://github.com/josh-quinn/reel-notes.git
+git clone https://github.com/josh-quinn/reel-notes.git reel-notes
 cd reel-notes
 ./scripts/install.sh
 ```
 
-The script installs `uv`, `ffmpeg`, `yt-dlp` and `mlx-whisper`, then this tool, then runs `reel-notes doctor`
-to confirm everything is found. The first transcription downloads the Whisper model (about 500 MB, once).
+The script installs `uv`, `ffmpeg`, `yt-dlp` and `mlx-whisper`, then this tool, then runs `reel-notes doctor` to
+confirm everything is found. The first transcription downloads the Whisper model (about 500 MB, once).
+
+Then, in five commands:
+
+```sh
+reel-notes import path/to/saved_posts.json   # 1. record your saved reels (no download yet)
+reel-notes fetch --count 10                  # 2. download and extract the 10 newest
+# 3. ask Claude Code to write the notes (the reel-notes skill drives briefs and writers)
+reel-notes build                             # 4. write notes, index and site from the database
+reel-notes search docker                     # 5. find a runbook
+```
+
+New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step at a time, with a diagram.
+
+### Requirements
 
 | Needs | Why | Installed by |
 | --- | --- | --- |
@@ -27,38 +81,78 @@ to confirm everything is found. The first transcription downloads the Whisper mo
 | ocrmac, pyyaml | OCR and config, Python packages | `uv` (see `pyproject.toml`) |
 | Claude Code (optional) | writes the notes | [claude.com/claude-code](https://claude.com/claude-code) |
 
-Then follow [docs/START-HERE.md](docs/START-HERE.md).
+## How it works
 
-## Security
+```mermaid
+flowchart LR
+    A[Instagram export] -->|import| D[(reel-notes.db)]
+    D -->|fetch: yt-dlp, no login| V[video]
+    V -->|extract: ffmpeg, Whisper, Apple OCR| D
+    D -->|brief| W[Haiku writers]
+    W -->|assemble: validate| D
+    D -->|build| S[notes, index, site]
+    D -->|search| C[you or Claude]
+```
 
-No Instagram login, no cookies, no write actions. Speech and OCR run locally. See [SECURITY.md](SECURITY.md)
-and [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md) for the scans run on the code and its dependencies.
-Read a command before you run it: notes are written from reels, and the tool checks their shape, not their truth.
+1. **Import** reads your Instagram data export and records each reel as `saved`.
+2. **Fetch** downloads reels with yt-dlp, politely paced, without logging in.
+3. **Extract** transcribes the audio, reads on-screen text and keeps a thumbnail.
+4. **Brief and write** hand small briefs to Haiku writers inside Claude Code. **Assemble** fills the facts from the
+   reel itself, rejects notes that break the format and stores the valid ones.
+5. **Build** writes the markdown notes, the index pages and the static site.
 
-## Config
+### One database, everything else is a view
 
-Settings live in `~/.config/jq-tools/reel-notes/config.yaml`. The file is created with defaults on
-first run and never rewritten afterwards. Set `TOOLS_CONFIG` to use a different root (tests do this).
+All state lives in one SQLite file, `reel-notes.db`. It holds every reel, its status, transcript, on-screen text,
+thumbnail and note. The notes folder, transcripts, index pages and site are a generated cache. Delete them, run
+`reel-notes build`, and they come back. Back up the database, not the views.
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `kb_path` | `~/development/reel-kb` | Where notes, transcripts, database and index are written |
-| `work_path` | `~/.local/share/reel-notes/work` | Scratch folder for downloaded videos, briefs and writer body files |
-| `whisper_model` | `mlx-community/whisper-small-mlx` | mlx-whisper model used for transcription |
-| `frame_cap` | `12` | Most frames OCR'd per reel |
-| `keep_media` | `false` | Keep video, audio and frames after processing |
-| `connector_path` | `~/development/instagram-mcp` | Checkout of the audited instagram-mcp connector |
-| `db_path` | `<kb_path>/reel-notes.db` | SQLite database holding all reel state (empty uses the default) |
+Each reel moves through one status, so every run picks up where the last one stopped. A reel is identified by its
+Instagram shortcode, so importing a newer export never duplicates anything.
+
+```mermaid
+stateDiagram-v2
+    [*] --> saved: import
+    saved --> downloaded: fetch
+    downloaded --> extracted: extract
+    extracted --> noted: assemble
+    saved --> unavailable: Instagram withholds it
+    downloaded --> skipped: no speech or text
+    unavailable --> saved: fetch --retry-unavailable
+    noted --> [*]
+```
+
+| Status | Meaning |
+| --- | --- |
+| saved | Known from an export, not downloaded yet |
+| downloaded | Video fetched, not yet transcribed |
+| extracted | Transcript, on-screen text and thumbnail stored, waiting for a note |
+| noted | Note stored. This is what `build` and `search` show |
+| skipped | Nothing to note (no speech and no text) |
+| unavailable | Instagram does not show it without a login, so it is not retried unless you ask |
+
+Upgrading from the earlier file layout? Run `reel-notes migrate` once. It reads the old files without changing
+them, backs up any existing database first and reports differences. See [Commands](#commands).
 
 ## Commands
-
-The SQLite database (`db_path`) is the single source of truth for every reel, note, transcript and thumbnail. Everything
-else in the KB (notes, transcripts, thumbnails, index pages, site) is a generated view: `build` rewrites it, and you can delete it
-freely. Back up the database, not the views.
 
 Install once with `uv tool install --editable .`, then run `reel-notes <command>`: `config`, `guard`, `budget`,
 `extract`, `brief`, `assemble`, `import`, `fetch`, `fetch-export`, `finish`, `build`, `index`, `search`, `check`, `status`,
 `migrate`, `vocab`, `develop-prompt`, `site`, `doctor`. The `skills/reel-notes/SKILL.md` skill drives them.
+
+| Command | What it does |
+| --- | --- |
+| `reel-notes import` | Record the reels in an export as `saved` |
+| `reel-notes fetch` | Download and extract the newest `saved` reels |
+| `reel-notes assemble` | Validate a written note and store it |
+| `reel-notes build` | Write notes, index and site from the database |
+| `reel-notes search` | Ranked full-text search with filters |
+| `reel-notes status` | Count of reels in each status |
+| `reel-notes check` | Database integrity and stray-file check |
+| `reel-notes doctor` | Check that every tool is installed |
+
+<details>
+<summary><b>Full command reference</b></summary>
 
 - `import <saved_posts.json>`: records each reel in an Instagram data export as `saved` in the database (URL, author,
   caption, saved date). Ignores other posts, makes no network call, and adds only reels the database lacks.
@@ -97,6 +191,30 @@ Install once with `uv tool install --editable .`, then run `reel-notes <command>
 - `site`: writes only `<kb>/site/index.html` and one page per note (the same code as `build`) (search, filters, runbook tabs, Develop runbook button).
 - `develop-prompt <shortcode>`: prints the prompt that asks Claude for a fuller runbook; no model call.
 
+</details>
+
+## Config
+
+Settings live in `~/.config/jq-tools/reel-notes/config.yaml`. The file is created with defaults on
+first run and never rewritten afterwards. Set `TOOLS_CONFIG` to use a different root (tests do this).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `kb_path` | `~/development/reel-kb` | Where notes, transcripts, database and index are written |
+| `work_path` | `~/.local/share/reel-notes/work` | Scratch folder for downloaded videos, briefs and writer body files |
+| `whisper_model` | `mlx-community/whisper-small-mlx` | mlx-whisper model used for transcription |
+| `frame_cap` | `12` | Most frames OCR'd per reel |
+| `keep_media` | `false` | Keep video, audio and frames after processing |
+| `connector_path` | `~/development/instagram-mcp` | Checkout of the audited instagram-mcp connector |
+| `db_path` | `<kb_path>/reel-notes.db` | SQLite database holding all reel state (empty uses the default) |
+
+## Security
+
+No Instagram login, no cookies, no write actions. Speech and OCR run locally. The code, its dependencies and its
+secrets history are scanned (`bandit`, `pip-audit`, `gitleaks`) on every push, and the results are written down in
+[docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md). Report a problem as described in [SECURITY.md](SECURITY.md).
+Read a command before you run it: notes are written from reels, and the tool checks their shape, not their truth.
+
 ## Notes and vocabulary
 
 Each note is a runbook: an Overview, then one `### Tab:` per repo, tool, phase or action. A tab name is one or
@@ -109,10 +227,14 @@ tags are open and reused from the KB. Thumbnails are kept in the database and wr
 
 ## Development
 
-```
+```sh
 uv sync
 uv run pytest
 ```
+
+Tests use fixtures and fakes. They never touch your real config, notes or database, and need no network or Instagram.
+The design lives in [docs/design.md](docs/design.md) and the specs in [openspec/](openspec). See
+[CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## License
 
