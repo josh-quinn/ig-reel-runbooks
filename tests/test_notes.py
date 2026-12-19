@@ -1,5 +1,5 @@
-from reel_notes.bundle import Bundle
-from reel_notes.notes import Tab, parse_front_matter, parse_note, render_note, validate_note
+from reel_runbooks.bundle import Bundle
+from reel_runbooks.notes import Tab, parse_front_matter, parse_note, render_note, validate_note
 
 BUNDLE = Bundle("abc", "https://instagram.com/reel/abc", "dev: the author", "cap", "2026-12-01", "talk", "ocr")
 
@@ -77,7 +77,7 @@ def test_tab_names_of_one_or_two_words_pass_and_longer_ones_name_the_tab():
 
 
 def test_writer_template_has_no_comment_markers():
-    from reel_notes.notes import TEMPLATE
+    from reel_runbooks.notes import TEMPLATE
     assert "<!--" not in TEMPLATE.read_text()
     assert "<!--" not in good_note()
 

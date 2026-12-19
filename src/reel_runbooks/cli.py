@@ -184,7 +184,7 @@ def cmd_develop_prompt(args) -> int:
 def cmd_doctor(args) -> int:
     lines, ok = report(run_checks())
     print("\n".join(lines))
-    print("ready" if ok else "fix the MISSING items above, then run `reel-notes doctor` again")
+    print("ready" if ok else "fix the MISSING items above, then run `reel-runbooks doctor` again")
     return 0 if ok else 1
 
 
@@ -245,7 +245,7 @@ OPTIONS = {"search": SEARCH_OPTIONS, "fetch-export": FETCH_OPTIONS,
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
-    parser = argparse.ArgumentParser(prog="reel-notes")
+    parser = argparse.ArgumentParser(prog="reel-runbooks")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, (run, help_text, positionals) in COMMANDS.items():
         command = sub.add_parser(name, help=help_text)

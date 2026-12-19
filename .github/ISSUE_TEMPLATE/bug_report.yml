@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `uv tool list` for reel-notes, or the commit you cloned
+      description: Output of `uv tool list` for reel-runbooks, or the commit you cloned
     validations:
       required: true
   - type: input

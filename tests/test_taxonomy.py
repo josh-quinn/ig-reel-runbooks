@@ -1,8 +1,8 @@
 import yaml
 
-from reel_notes.bundle import Bundle
-from reel_notes.notes import Tab, render_note, validate_note
-from reel_notes.taxonomy import DEFAULT_AREAS, DEFAULT_TYPES, load_taxonomy, taxonomy_file
+from reel_runbooks.bundle import Bundle
+from reel_runbooks.notes import Tab, render_note, validate_note
+from reel_runbooks.taxonomy import DEFAULT_AREAS, DEFAULT_TYPES, load_taxonomy, taxonomy_file
 
 BUNDLE = Bundle("abc", "https://instagram.com/reel/abc", "dev", "cap", "2026-12-01", "talk", "ocr")
 TAB = Tab("Install", "~5 min", "Run `brew install x`.", ["Run `x --version`"], "It prints a version.", ["not shown in the video"])

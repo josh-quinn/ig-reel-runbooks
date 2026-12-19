@@ -6,8 +6,8 @@ lint:  ## ruff, as in CI
 test:  ## run the test suite
 	uv run pytest -q
 security:  ## what the CI security job runs
-	uv export --no-hashes --no-emit-project -q > /tmp/reel-notes-requirements.txt
-	uvx pip-audit -r /tmp/reel-notes-requirements.txt --no-deps --disable-pip
+	uv export --no-hashes --no-emit-project -q > /tmp/reel-runbooks-requirements.txt
+	uvx pip-audit -r /tmp/reel-runbooks-requirements.txt --no-deps --disable-pip
 	uvx bandit -r src -q -ll
 	gitleaks git . --no-banner --redact
 check: lint test security  ## everything CI runs

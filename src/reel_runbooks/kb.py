@@ -26,7 +26,7 @@ def cleanup_media(cfg: Config, shortcode: str) -> None:
         video.unlink()
 
 
-ALLOWED = ("notes/*.md", "transcripts/*.txt", "by-tool/*.md", "by-topic/*.md", "thumbs/*.jpg", "site/*.html", "logs/*", "INDEX.md", "reel-notes.db", "reel-notes.db.bak-*", "reel-notes.db-wal", "reel-notes.db-shm")
+ALLOWED = ("notes/*.md", "transcripts/*.txt", "by-tool/*.md", "by-topic/*.md", "thumbs/*.jpg", "site/*.html", "logs/*", "INDEX.md", "reel-runbooks.db", "reel-runbooks.db.bak-*", "reel-runbooks.db-wal", "reel-runbooks.db-shm")
 
 
 def scan_kb(kb: Path) -> list[str]:

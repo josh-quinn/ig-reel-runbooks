@@ -6,14 +6,14 @@ import subprocess
 import pytest
 from stubs import fixture_config, put_noted
 
-from reel_notes.cli import main
-from reel_notes.config import load_config
-from reel_notes.kb import scan_kb
-from reel_notes.notes import Tab
-from reel_notes.prompt import develop_prompt
-from reel_notes.site import WEB
-from reel_notes.store import Store
-from reel_notes.views import Section, build
+from reel_runbooks.cli import main
+from reel_runbooks.config import load_config
+from reel_runbooks.kb import scan_kb
+from reel_runbooks.notes import Tab
+from reel_runbooks.prompt import develop_prompt
+from reel_runbooks.site import WEB
+from reel_runbooks.store import Store
+from reel_runbooks.views import Section, build
 
 TABS = [Tab("Install", "~5 min", "Run `brew install x`.", ["Run `x --version`"], "It prints a version.", ["Needs brew"]),
         Tab("Use <it>", "~10 min", "Open a terminal.", ["Run `x go`"], "Output appears.", ["not shown in the video"])]

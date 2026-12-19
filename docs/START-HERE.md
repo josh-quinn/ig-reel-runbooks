@@ -1,4 +1,4 @@
-# reel-notes: start here
+# reel-runbooks: start here
 
 **Next action (10 seconds):** open the notes site.
 
@@ -8,7 +8,7 @@ open ~/development/reel-kb/site/index.html
 
 Pick any note. Click its first tab. Do the **First action** line. That is the whole tool.
 
-![How reel-notes works](architecture.svg)
+![How reel-runbooks works](architecture.svg)
 
 [Open the interactive diagram](architecture.html)
 
@@ -51,19 +51,19 @@ You need a fresh Instagram data export, because the Instagram login is blocked b
 1. In Instagram, download your data as JSON. Unzip it.
 2. Run, with your own path and a count:
    ```sh
-   cd ~/development/repos/reel-notes
-   uv run reel-notes fetch-export <path>/saved_posts.json --count 25 --sleep 20
+   cd ~/development/repos/reel-runbooks
+   uv run reel-runbooks fetch-export <path>/saved_posts.json --count 25 --sleep 20
    ```
    It downloads public reels without logging in, one every ~20 seconds, and skips reels it already did.
-3. In Claude Code, run the `reel-notes` skill. It writes the notes, 10 reels per writer.
+3. In Claude Code, run the `reel-runbooks` skill. It writes the notes, 10 reels per writer.
 4. Rebuild the site:
    ```sh
-   uv run reel-notes build
+   uv run reel-runbooks build
    ```
    `build` writes the notes, index pages and site from the database. Only changed files are rewritten.
 5. Check nothing is broken:
    ```sh
-   uv run reel-notes check && uv run reel-notes status
+   uv run reel-runbooks check && uv run reel-runbooks status
    ```
 
 ## If something goes wrong
@@ -72,17 +72,17 @@ You need a fresh Instagram data export, because the Instagram login is blocked b
 | --- | --- |
 | `rate limit` and the run stops | Wait an hour. Run the same command again. It resumes. |
 | A reel says "isn't available to everyone" | Private or restricted. Skip it. |
-| `FAIL <id>: ...` while writing a note | Fix the line the message names in `<work>/bodies/<id>.md`, then run `reel-notes assemble <id> <that file>`. |
+| `FAIL <id>: ...` while writing a note | Fix the line the message names in `<work>/bodies/<id>.md`, then run `reel-runbooks assemble <id> <that file>`. |
 | Note looks thin | The reel had little speech or text. Open the transcript link on the note. |
-| Site looks old, or a file in the KB was edited or deleted | Run `reel-notes build`. The files are a cache of the database, so nothing is lost. |
-| You still have the old `processed.json` and `manifest.json` | Run `reel-notes migrate` once. After that nothing reads those files. |
+| Site looks old, or a file in the KB was edited or deleted | Run `reel-runbooks build`. The files are a cache of the database, so nothing is lost. |
+| You still have the old `processed.json` and `manifest.json` | Run `reel-runbooks migrate` once. After that nothing reads those files. |
 
 ## Where things live
 
-- The database, the one source of truth for every reel: `reel-notes.db` in `~/development/reel-kb/` (`db_path` in the config moves it). Back it up.
+- The database, the one source of truth for every reel: `reel-runbooks.db` in `~/development/reel-kb/` (`db_path` in the config moves it). Back it up.
 - Notes, thumbnails, transcripts, index pages and site, all rebuilt by `build` and safe to delete: `~/development/reel-kb/`
-- Settings: `~/.config/jq-tools/reel-notes/config.yaml`
-- Scratch downloads (temporary): `~/.local/share/reel-notes/work/`
+- Settings: `~/.config/jq-tools/reel-runbooks/config.yaml`
+- Scratch downloads (temporary): `~/.local/share/reel-runbooks/work/`
 - Your Instagram export: `data/` in this repo. It is git-ignored. Never commit it.
 
 ## Rules it follows

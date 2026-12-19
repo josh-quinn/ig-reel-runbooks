@@ -1,6 +1,8 @@
 # Changelog
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
+### Changed
+- Renamed the project to `ig-reel-runbooks`: the CLI is now `reel-runbooks`, the package `reel_runbooks`, and the config directory `~/.config/jq-tools/reel-runbooks/`. See ADR 0004.
 
 ## [0.1.0] - 2026-12-18
 First public release.
@@ -16,5 +18,5 @@ First public release.
 ### Removed
 - The `processed.json` ledger, the work manifest and the `regen` command.
 
-[Unreleased]: https://github.com/josh-quinn/reel-notes/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/josh-quinn/reel-notes/releases/tag/v0.1.0
+[Unreleased]: https://github.com/josh-quinn/ig-reel-runbooks/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/josh-quinn/ig-reel-runbooks/releases/tag/v0.1.0

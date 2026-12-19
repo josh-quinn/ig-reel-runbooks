@@ -1,7 +1,7 @@
 from dataclasses import replace
 
-from reel_notes.config import load_config
-from reel_notes.kb import cleanup_media, scan_kb
+from reel_runbooks.config import load_config
+from reel_runbooks.kb import cleanup_media, scan_kb
 
 
 def cfg_in(tmp_path, **changes):
@@ -52,7 +52,7 @@ def test_scan_passes_a_clean_kb_and_fails_on_session_files(tmp_path):
     for rel in ("notes/a1-ripgrep.md", "transcripts/a1.txt", "INDEX.md", "by-tool/ripgrep.md", "by-topic/repos.md", "site/a1.html"):
         (kb / rel).parent.mkdir(parents=True, exist_ok=True)
         (kb / rel).write_text("x")
-    for name in ("reel-notes.db", "reel-notes.db-wal", "reel-notes.db-shm"):
+    for name in ("reel-runbooks.db", "reel-runbooks.db-wal", "reel-runbooks.db-shm"):
         (kb / name).write_bytes(b"")
     (kb / "thumbs").mkdir()
     (kb / "thumbs" / "a1.jpg").write_bytes(b"jpg")

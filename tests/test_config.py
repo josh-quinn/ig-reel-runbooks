@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from reel_notes.config import Config, config_file, load_config
+from reel_runbooks.config import Config, config_file, load_config
 
 
 def test_first_run_creates_defaults(isolated_config_root):
     cfg = load_config()
-    path = isolated_config_root / "reel-notes" / "config.yaml"
+    path = isolated_config_root / "reel-runbooks" / "config.yaml"
     assert path.exists()
     assert isinstance(cfg, Config)
     assert cfg.frame_cap == 12
@@ -28,7 +28,7 @@ def test_edited_file_is_preserved(isolated_config_root):
 
 
 def test_tools_config_override(isolated_config_root):
-    assert config_file() == isolated_config_root / "reel-notes" / "config.yaml"
+    assert config_file() == isolated_config_root / "reel-runbooks" / "config.yaml"
     load_config()
     assert config_file().exists()
 
@@ -37,13 +37,13 @@ def test_db_path_defaults_under_kb_path(isolated_config_root, tmp_path):
     path = config_file()
     path.parent.mkdir(parents=True)
     path.write_text(f"kb_path: {tmp_path / 'kb'}\n")
-    assert load_config().db_path == tmp_path / "kb" / "reel-notes.db"
-    assert load_config().db_path == tmp_path / "kb" / "reel-notes.db"
+    assert load_config().db_path == tmp_path / "kb" / "reel-runbooks.db"
+    assert load_config().db_path == tmp_path / "kb" / "reel-runbooks.db"
     assert path.read_text() == f"kb_path: {tmp_path / 'kb'}\n"
 
 
 def test_db_path_default_follows_default_kb_and_is_in_generated_file(isolated_config_root):
-    assert load_config().db_path == Path("~/development/reel-kb").expanduser() / "reel-notes.db"
+    assert load_config().db_path == Path("~/development/reel-kb").expanduser() / "reel-runbooks.db"
     assert "db_path:" in config_file().read_text()
 
 

@@ -1,10 +1,10 @@
 import pytest
 from stubs import put_reel
 
-from reel_notes.assemble import AssembleError, assemble_note, find_repo_links
-from reel_notes.cli import main
-from reel_notes.config import load_config
-from reel_notes.store import Status, Store
+from reel_runbooks.assemble import AssembleError, assemble_note, find_repo_links
+from reel_runbooks.cli import main
+from reel_runbooks.config import load_config
+from reel_runbooks.store import Status, Store
 
 BODY = """---
 tool: Stub Tool
@@ -29,7 +29,7 @@ tags: [cli]
 
 
 def setup(isolated_config_root, tmp_path, caption="see https://github.com/a/b.", ocr="pypi.org/project/zed"):
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\nwork_path: {tmp_path / 'work'}\n")
     cfg = load_config()

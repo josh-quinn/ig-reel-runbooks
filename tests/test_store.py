@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from reel_notes.store import (
+from reel_runbooks.store import (
     SCHEMA_VERSION,
     Extraction,
     IllegalMove,
@@ -39,7 +39,7 @@ def to_extracted(store, shortcode="ABC123"):
 
 @pytest.fixture
 def db(tmp_path):
-    return tmp_path / "reel-notes.db"
+    return tmp_path / "reel-runbooks.db"
 
 
 # --- status moves (1.1) ---

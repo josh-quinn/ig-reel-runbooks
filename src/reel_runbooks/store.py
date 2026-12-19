@@ -155,7 +155,7 @@ class Store:
         # Read the version before any pragma that writes, so a newer file stays untouched.
         found = self.conn.execute("PRAGMA user_version").fetchone()[0]
         if found > SCHEMA_VERSION:
-            raise SchemaTooNew(f"database schema is version {found} but this tool supports up to version {SCHEMA_VERSION}; upgrade reel-notes")
+            raise SchemaTooNew(f"database schema is version {found} but this tool supports up to version {SCHEMA_VERSION}; upgrade reel-runbooks")
         self.conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         self._enable_wal()
         self.conn.execute("PRAGMA foreign_keys = ON")

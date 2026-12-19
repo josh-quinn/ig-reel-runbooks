@@ -3,8 +3,8 @@ from dataclasses import fields
 
 import pytest
 
-from reel_notes.config import DEFAULT_YAML, Config
-from reel_notes.guard import Budget, ConnectorNotPinned, check_connector
+from reel_runbooks.config import DEFAULT_YAML, Config
+from reel_runbooks.guard import Budget, ConnectorNotPinned, check_connector
 
 
 def git_checkout(tmp_path, requirements):

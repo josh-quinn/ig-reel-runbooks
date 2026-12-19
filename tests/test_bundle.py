@@ -1,7 +1,7 @@
 import logging
 from dataclasses import asdict
 
-from reel_notes.bundle import MAX_INPUT_CHARS, Bundle, Reel, build_bundle
+from reel_runbooks.bundle import MAX_INPUT_CHARS, Bundle, Reel, build_bundle
 
 REEL = Reel(shortcode="abc123", url="https://instagram.com/reel/abc123", author="dev", caption="cool tool",
             saved_date="2026-12-01")

@@ -1,13 +1,13 @@
 from stubs import put_reel
 
-from reel_notes.brief import BATCH_SIZE, MAX_BRIEF_CHARS, write_batches, write_briefs
-from reel_notes.cli import main
-from reel_notes.config import load_config
-from reel_notes.store import Status, Store
+from reel_runbooks.brief import BATCH_SIZE, MAX_BRIEF_CHARS, write_batches, write_briefs
+from reel_runbooks.cli import main
+from reel_runbooks.config import load_config
+from reel_runbooks.store import Status, Store
 
 
 def make_cfg(isolated_config_root, tmp_path):
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\nwork_path: {tmp_path / 'work'}\n")
     return load_config()
@@ -79,7 +79,7 @@ def test_brief_command_prints_batch_paths(isolated_config_root, tmp_path, capsys
 
 
 def test_vocabulary_in_the_rules_comes_from_stored_notes(isolated_config_root, tmp_path):
-    from reel_notes.store import NoteRecord
+    from reel_runbooks.store import NoteRecord
     cfg = make_cfg(isolated_config_root, tmp_path)
     put_bundle(cfg, "abc")
     with Store(cfg.db_path) as store:

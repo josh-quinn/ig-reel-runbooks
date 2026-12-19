@@ -117,7 +117,7 @@ def fetch_reels(cfg: Config, store: Store, count: int, sleep: float, downloader:
         started = clock.monotonic()
         try:
             return extract(reel, video), clock.monotonic() - started, ""
-        except Exception as err:  # one bad reel must not stop the run; `reel-notes extract` retries it from the downloaded status
+        except Exception as err:  # one bad reel must not stop the run; `reel-runbooks extract` retries it from the downloaded status
             return None, 0.0, f"{type(err).__name__}: {err}"
 
     def record(reel: Reel, outcome) -> None:

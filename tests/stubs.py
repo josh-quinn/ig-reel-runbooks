@@ -1,7 +1,7 @@
-from reel_notes.bundle import Bundle
-from reel_notes.config import load_config
-from reel_notes.notes import Tab, parse_note, render_note
-from reel_notes.store import Extraction, NoteRecord, ReelRecord, Status
+from reel_runbooks.bundle import Bundle
+from reel_runbooks.config import load_config
+from reel_runbooks.notes import Tab, parse_note, render_note
+from reel_runbooks.store import Extraction, NoteRecord, ReelRecord, Status
 
 STUB_TAB = Tab("Try it", "~5 min", "Run `stub`.", ["Run `stub --help`."], "It prints help.", ["not shown in the video"])
 
@@ -41,7 +41,7 @@ def put_noted(store, shortcode, author="dev", saved_date="2026-12-01", caption="
 
 def fixture_config(tmp_path, isolated_config_root):
     """Config for a kb and work dir under tmp_path; the database lives in the kb."""
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\nwork_path: {tmp_path / 'work'}\n")
     return load_config()
