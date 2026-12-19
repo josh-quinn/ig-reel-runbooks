@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 from stubs import put_reel
 
-from reel_notes.cli import main
-from reel_notes.config import load_config
-from reel_notes.store import Status, Store
+from reel_runbooks.cli import main
+from reel_runbooks.config import load_config
+from reel_runbooks.store import Status, Store
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ml
 
 
 def test_fixture_reel_extracts_speech_and_on_screen_command(isolated_config_root, tmp_path, capsys):
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\nwork_path: {tmp_path / 'work'}\n")
     video = tmp_path / "work" / "downloads" / "fix1.mp4"

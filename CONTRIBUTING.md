@@ -12,5 +12,5 @@ Be kind: see the [code of conduct](CODE_OF_CONDUCT.md).
 Do not commit Instagram exports, notes, transcripts, videos, cookies or session files. `.gitignore` covers them.
 
 ## Reporting bugs and asking for features
-Open an [issue](https://github.com/josh-quinn/reel-notes/issues/new/choose) and fill in the form. For a security problem, do not open an issue: use a
-[private security advisory](https://github.com/josh-quinn/reel-notes/security/advisories/new) as described in [SECURITY.md](SECURITY.md).
+Open an [issue](https://github.com/josh-quinn/ig-reel-runbooks/issues/new/choose) and fill in the form. For a security problem, do not open an issue: use a
+[private security advisory](https://github.com/josh-quinn/ig-reel-runbooks/security/advisories/new) as described in [SECURITY.md](SECURITY.md).

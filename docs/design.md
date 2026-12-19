@@ -1,4 +1,4 @@
-# reel-notes: design
+# reel-runbooks: design
 
 Status: draft, awaiting approval. Updated 2026-12-18 for the database-backed store (OpenSpec change `reel-store`). Date: 2026-12-17.
 
@@ -14,10 +14,10 @@ on the reels later, not to archive videos.
 - Incremental: new saves are picked up on the next run; nothing is processed twice.
 - Cheap: local transcription and OCR, one small-model call per reel (about 1-2k tokens).
 - Fast: about 10-20 s per reel, unattended; 100 reels in roughly 30 minutes.
-- Claude can query the KB: `reel-notes search`, or the generated notes and index pages (optional read-only MCP later).
+- Claude can query the KB: `reel-runbooks search`, or the generated notes and index pages (optional read-only MCP later).
 - State is one SQLite database (`db_path`), the single source of truth. Notes, transcripts, thumbnails, index pages and
-  the site are views that `reel-notes build` regenerates; deleting them loses nothing. The old `processed.json` and
-  manifest are no longer read; `reel-notes migrate` imports them once.
+  the site are views that `reel-runbooks build` regenerates; deleting them loses nothing. The old `processed.json` and
+  manifest are no longer read; `reel-runbooks migrate` imports them once.
 
 ## Non-goals
 - No cloud transcription, no image/vision model calls, no paid scraping services.
@@ -42,9 +42,9 @@ on the reels later, not to archive videos.
    transcript only (no on-screen steps).
 
 ## Design
-Pipeline per run (`/reel-notes sync`):
+Pipeline per run (`/reel-runbooks sync`):
 1. **List and download.** `instagram-mcp`'s bulk download (`source=saved`, or one
-   collection, `download_videos=true`) into `~/.local/share/reel-notes/work/`.
+   collection, `download_videos=true`) into `~/.local/share/reel-runbooks/work/`.
    Its manifest dedupes. The stdio server runs only while syncing.
 2. **Transcribe.** `ffmpeg` extracts audio; `mlx-whisper` (small model, Apple GPU) writes a transcript.
 3. **Read the screen.** `ffmpeg` scene-change sampling (max 12 frames, near-duplicates dropped), then
@@ -63,10 +63,10 @@ useful, Steps (numbered, with commands in code blocks), Gotchas, Transcript exce
 - Notes are written by a Haiku-class subagent inside the Claude Code session: no API key, small cost.
 - Frames go through OCR only; no vision model.
 - KB location `~/development/reel-kb/`, a setting in config.
-- Config: `~/.config/jq-tools/reel-notes/config.yaml` (KB path, whisper model, frame cap,
+- Config: `~/.config/jq-tools/reel-runbooks/config.yaml` (KB path, whisper model, frame cap,
   keep-media flag, instagram-mcp path). `TOOLS_CONFIG` env var overrides the root for tests.
 - Instagram session lives in instagram-mcp's own folder (`~/.instagram-mcp/`), `chmod 700`, never in the KB or any git repo.
-- Packaged as a Claude Code skill `reel-notes` with a small Python script for steps 2-4 and 6-7.
+- Packaged as a Claude Code skill `reel-runbooks` with a small Python script for steps 2-4 and 6-7.
 
 ## Security conditions (from the audit)
 - Install `instagram-mcp` at commit `22b2a7f`, with `mcp` bumped to `>=1.30.0`; run its tests after the bump.

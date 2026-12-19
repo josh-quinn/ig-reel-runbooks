@@ -1,5 +1,5 @@
-from reel_notes.cli import main
-from reel_notes.doctor import Check, has_fts5, run_checks
+from reel_runbooks.cli import main
+from reel_runbooks.doctor import Check, has_fts5, run_checks
 
 MAC = ("Darwin", "arm64")
 

@@ -3,10 +3,10 @@ from pathlib import Path
 from stubs import fake_thumbnail, put_reel
 from test_assemble import BODY
 
-from reel_notes.cli import COMMANDS, main
-from reel_notes.config import load_config
-from reel_notes.extract import Tools
-from reel_notes.store import Status, Store
+from reel_runbooks.cli import COMMANDS, main
+from reel_runbooks.config import load_config
+from reel_runbooks.extract import Tools
+from reel_runbooks.store import Status, Store
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 
@@ -17,9 +17,9 @@ def fake_tools():
 
 
 def test_every_documented_command_runs_on_the_fixture(isolated_config_root, tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr("reel_notes.cli.Tools", fake_tools)
+    monkeypatch.setattr("reel_runbooks.cli.Tools", fake_tools)
     kb, work = tmp_path / "kb", tmp_path / "work"
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {kb}\nwork_path: {work}\nconnector_path: {tmp_path / 'no-connector'}\n")
     video = work / "downloads" / "fix1.mp4"
@@ -66,9 +66,9 @@ def test_every_documented_command_runs_on_the_fixture(isolated_config_root, tmp_
 def test_extract_skips_a_downloaded_reel_with_no_video_and_one_with_nothing_to_read(isolated_config_root, tmp_path, capsys, monkeypatch):
     blank = Tools(extract_audio=lambda video, wav: False, transcribe=lambda audio, model: "", sample_frames=lambda video, out_dir, cap: [],
                   ocr=lambda image: "", thumbnail=fake_thumbnail)
-    monkeypatch.setattr("reel_notes.cli.Tools", lambda: blank)
+    monkeypatch.setattr("reel_runbooks.cli.Tools", lambda: blank)
     work = tmp_path / "work"
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\nwork_path: {work}\n")
     (work / "downloads").mkdir(parents=True)
@@ -84,10 +84,10 @@ def test_extract_skips_a_downloaded_reel_with_no_video_and_one_with_nothing_to_r
 
 
 def test_vocab_prints_allowed_and_existing_values(isolated_config_root, tmp_path, capsys):
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\n")
-    from reel_notes.store import NoteRecord
+    from reel_runbooks.store import NoteRecord
     with Store(load_config().db_path) as store:
         put_reel(store, "v1")
         store.store_note(NoteRecord("v1", "T", "T", "s", "coding", "guide", "o", "r", topics=("agentic-sdlc",), tags=("golang",)))

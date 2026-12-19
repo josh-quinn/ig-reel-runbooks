@@ -1,5 +1,5 @@
-import reel_notes
+import reel_runbooks
 
 
 def test_package_imports():
-    assert reel_notes is not None
+    assert reel_runbooks is not None

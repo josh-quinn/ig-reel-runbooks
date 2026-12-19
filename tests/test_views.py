@@ -2,11 +2,11 @@ import os
 
 from stubs import fixture_config, put_noted, put_reel
 
-from reel_notes.cli import main
-from reel_notes.kb import scan_kb
-from reel_notes.notes import Tab
-from reel_notes.store import Status, Store
-from reel_notes.views import Section, build
+from reel_runbooks.cli import main
+from reel_runbooks.kb import scan_kb
+from reel_runbooks.notes import Tab
+from reel_runbooks.store import Status, Store
+from reel_runbooks.views import Section, build
 
 TABS = [Tab("Install", "~5 min", "Run `brew install x`.", ["Run `x --version`"], "It prints a version.", ["Needs brew"]),
         Tab("Use it", "~10 min", "Open a terminal.", ["Run `x go`", "Read the output"], "Output appears.", ["not shown in the video"])]
@@ -14,7 +14,7 @@ OLD = 1_000_000_000
 
 
 def snapshot(kb):
-    return {p.relative_to(kb).as_posix(): p.read_bytes() for p in kb.rglob("*") if p.is_file() and not p.name.startswith("reel-notes.db")}
+    return {p.relative_to(kb).as_posix(): p.read_bytes() for p in kb.rglob("*") if p.is_file() and not p.name.startswith("reel-runbooks.db")}
 
 
 def age_all(kb):

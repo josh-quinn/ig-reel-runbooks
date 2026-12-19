@@ -15,7 +15,7 @@ Do not post exploit details in a public issue. Expect a first reply within a wee
 | Speech and OCR | Run on your machine (mlx-whisper, Apple Vision). Nothing is uploaded. |
 | Note writing | A small Claude model in Claude Code reads transcript and caption text. That is the only step that sends reel text to a model. |
 | The notes site | Static HTML. It contacts Instagram only when you click a thumbnail to play the reel. |
-| Config | `~/.config/jq-tools/reel-notes/config.yaml`, created once, never rewritten. |
+| Config | `~/.config/jq-tools/reel-runbooks/config.yaml`, created once, never rewritten. |
 
 ## Read this before running a command from a note
 

@@ -4,15 +4,15 @@ from pathlib import Path
 
 import yaml
 
-TOOL = "reel-notes"
+TOOL = "reel-runbooks"
 
 DEFAULT_YAML = """\
-# reel-notes settings. Edit freely; this file is never rewritten once it exists.
+# reel-runbooks settings. Edit freely; this file is never rewritten once it exists.
 
 # Where the notes, transcripts, database and index are written (user data, not config).
 kb_path: ~/development/reel-kb
 # Scratch folder for downloaded media, briefs and writer body files.
-work_path: ~/.local/share/reel-notes/work
+work_path: ~/.local/share/reel-runbooks/work
 # mlx-whisper model used for transcription.
 whisper_model: mlx-community/whisper-small-mlx
 # Most frames OCR'd per reel.
@@ -21,7 +21,7 @@ frame_cap: 12
 keep_media: false
 # Checkout of the audited instagram-mcp connector.
 connector_path: ~/development/instagram-mcp
-# SQLite database holding all reel state. Empty means <kb_path>/reel-notes.db.
+# SQLite database holding all reel state. Empty means <kb_path>/reel-runbooks.db.
 db_path: ""
 """
 
@@ -52,6 +52,6 @@ def load_config() -> Config:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(DEFAULT_YAML)
     values = {**yaml.safe_load(DEFAULT_YAML), **(yaml.safe_load(path.read_text()) or {})}
-    values["db_path"] = values["db_path"] or Path(values["kb_path"]).expanduser() / "reel-notes.db"
+    values["db_path"] = values["db_path"] or Path(values["kb_path"]).expanduser() / "reel-runbooks.db"
     kinds = {f.name: f.type for f in fields(Config)}
     return Config(**{k: Path(v).expanduser() if kinds[k] is Path else v for k, v in values.items() if k in kinds})

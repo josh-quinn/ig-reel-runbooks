@@ -3,9 +3,9 @@ from pathlib import Path
 
 import yaml
 
-from reel_notes.cli import COMMANDS
+from reel_runbooks.cli import COMMANDS
 
-SKILL = Path(__file__).parent.parent / "skills" / "reel-notes" / "SKILL.md"
+SKILL = Path(__file__).parent.parent / "skills" / "reel-runbooks" / "SKILL.md"
 
 
 def parts():
@@ -15,14 +15,14 @@ def parts():
 
 def test_skill_front_matter_is_complete():
     meta, _ = parts()
-    assert meta["name"] == "reel-notes"
+    assert meta["name"] == "reel-runbooks"
     assert meta["description"].strip()
     assert meta["allowed-tools"].strip()
 
 
 def test_every_documented_script_command_exists():
     _, body = parts()
-    used = set(re.findall(r"^reel-notes ([\w-]+)", body, re.M))
+    used = set(re.findall(r"^reel-runbooks ([\w-]+)", body, re.M))
     assert used and used <= set(COMMANDS)
     assert {"guard", "budget", "extract", "finish", "index", "check", "status"} <= used
 
@@ -55,7 +55,7 @@ def test_allowed_tools_cover_only_listing_and_download_on_the_connector():
 
 
 def test_writer_rules_cover_the_runbook_format():
-    from reel_notes.brief import RULES
+    from reel_runbooks.brief import RULES
 
     for phrase in ("### Tab:", "First action", "Check it worked", "not shown in the video", "at most 5",
                    "exactly one", "reuse"):
@@ -64,12 +64,12 @@ def test_writer_rules_cover_the_runbook_format():
 
 def test_skill_has_writers_write_bodies_and_the_lead_assemble_them():
     _, body = parts()
-    for phrase in ("reel-notes brief", "reel-notes assemble", "reel-notes fetch-export", "bodies/", "batch"):
+    for phrase in ("reel-runbooks brief", "reel-runbooks assemble", "reel-runbooks fetch-export", "bodies/", "batch"):
         assert phrase in body, phrase
     assert "follow the template path" not in body and "scripts/fetch_from_export" not in body
 
 
 def test_writer_rules_demand_estimates_specific_tab_names_and_an_example():
-    from reel_notes.brief import RULES
+    from reel_runbooks.brief import RULES
     for phrase in ("YOUR estimate", "Never a bare generic verb", "Example tab:", "tab for each"):
         assert phrase in RULES, phrase

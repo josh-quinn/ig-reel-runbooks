@@ -1,17 +1,17 @@
-# reel-notes documentation
+# reel-runbooks documentation
 
 The [project README](../README.md) is the front page. This page is the short version of the basics.
 
 ## Install
 Needs a Mac with Apple Silicon and [Homebrew](https://brew.sh). Clone the repository, run `./scripts/install.sh`, then
-`reel-notes doctor` to confirm every tool is found. Details: [Quick start](../README.md#quick-start) and the
+`reel-runbooks doctor` to confirm every tool is found. Details: [Quick start](../README.md#quick-start) and the
 [requirements table](../README.md#requirements).
 
 ## Start and use
-1. `reel-notes import path/to/saved_posts.json` records the reels from your Instagram export.
-2. `reel-notes fetch --count 10` downloads and extracts the newest ones.
-3. Ask Claude Code to write the notes (the `reel-notes` skill drives it), which `reel-notes assemble` checks and stores.
-4. `reel-notes build` writes the notes, index and site. `reel-notes search <words>` finds a runbook.
+1. `reel-runbooks import path/to/saved_posts.json` records the reels from your Instagram export.
+2. `reel-runbooks fetch --count 10` downloads and extracts the newest ones.
+3. Ask Claude Code to write the notes (the `reel-runbooks` skill drives it), which `reel-runbooks assemble` checks and stores.
+4. `reel-runbooks build` writes the notes, index and site. `reel-runbooks search <words>` finds a runbook.
 
 A step-by-step guide with a diagram is in [START-HERE.md](START-HERE.md). Every command and config key is listed in
 [Commands](../README.md#commands) and [Config](../README.md#config). The design is in [design.md](design.md) and the

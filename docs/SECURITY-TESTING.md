@@ -30,7 +30,7 @@ The connector was still audited before use:
 
 - Read the code for where personal data goes (privacy audit).
 - Ran it in a Docker sandbox with planted fake credentials behind a logging proxy. Its own 329 tests passed there.
-- Found that it needs `mcp>=1.30.0,<2`. The tool refuses to use it otherwise (`reel-notes guard`).
+- Found that it needs `mcp>=1.30.0,<2`. The tool refuses to use it otherwise (`reel-runbooks guard`).
 - A Snyk agent scan did **not** complete (daily quota). A local tool listing (18 tools) showed no hidden instructions.
 
 ## Not tested

@@ -8,7 +8,7 @@ DEFAULT_AREAS = ("coding", "design", "business", "health", "life", "learning", "
 DEFAULT_TYPES = ("guide", "information", "tool-demo", "opinion")
 
 DEFAULT_YAML = f"""\
-# reel-notes vocabulary. Edit freely; this file is never rewritten once it exists.
+# reel-runbooks vocabulary. Edit freely; this file is never rewritten once it exists.
 # Topics and tags are open: the note writer reuses the ones already in the KB.
 
 # One area per note: the broad field.

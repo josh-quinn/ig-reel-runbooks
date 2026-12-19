@@ -5,11 +5,11 @@ import sqlite3
 
 from stubs import fixture_config, sample_note
 
-from reel_notes.bundle import Bundle
-from reel_notes.cli import main
-from reel_notes.migrate import read_legacy
-from reel_notes.notes import validate_note
-from reel_notes.store import Status, Store
+from reel_runbooks.bundle import Bundle
+from reel_runbooks.cli import main
+from reel_runbooks.migrate import read_legacy
+from reel_runbooks.notes import validate_note
+from reel_runbooks.store import Status, Store
 
 NOTED = "Ab-9_x"  # shortcodes may hold - and _
 URL = "https://www.instagram.com/reel/{}/"
@@ -39,7 +39,7 @@ def make_legacy(cfg, ledger=True):
 def tree_hash(cfg):
     digest = hashlib.sha256()
     for root in (cfg.kb_path, cfg.work_path):
-        for p in sorted(p for p in root.rglob("*") if p.is_file() and not p.name.startswith("reel-notes.db")):
+        for p in sorted(p for p in root.rglob("*") if p.is_file() and not p.name.startswith("reel-runbooks.db")):
             digest.update(p.relative_to(root.parent).as_posix().encode() + p.read_bytes())
     return digest.hexdigest()
 
@@ -95,7 +95,7 @@ def test_existing_database_is_backed_up_first_and_legacy_files_never_change(tmp_
     legacy = tree_hash(cfg)
     assert main(["migrate"]) == 0
     assert tree_hash(cfg) == legacy
-    backups = list(cfg.db_path.parent.glob("reel-notes.db.bak-*"))
+    backups = list(cfg.db_path.parent.glob("reel-runbooks.db.bak-*"))
     assert len(backups) == 1 and str(backups[0]) in capsys.readouterr().out
     assert sqlite3.connect(backups[0]).execute("SELECT COUNT(*) FROM reels").fetchone() == (0,)
 
@@ -104,7 +104,7 @@ def test_no_backup_when_there_is_no_database_yet(tmp_path, isolated_config_root)
     cfg = fixture_config(tmp_path, isolated_config_root)
     make_legacy(cfg)
     main(["migrate"])
-    assert not list(cfg.kb_path.glob("reel-notes.db.bak-*"))
+    assert not list(cfg.kb_path.glob("reel-runbooks.db.bak-*"))
 
 
 def test_altered_note_is_reported_and_the_exit_code_stays_zero(tmp_path, isolated_config_root, capsys):

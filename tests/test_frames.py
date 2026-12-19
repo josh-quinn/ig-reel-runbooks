@@ -2,7 +2,7 @@ import subprocess
 
 from PIL import Image
 
-from reel_notes.frames import drop_near_duplicates, sample_frames
+from reel_runbooks.frames import drop_near_duplicates, sample_frames
 
 
 def swatch(path, shade):

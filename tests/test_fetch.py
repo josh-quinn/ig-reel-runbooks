@@ -3,10 +3,10 @@ import subprocess
 from concurrent.futures import Future
 from pathlib import Path
 
-from reel_notes.cli import main
-from reel_notes.config import load_config
-from reel_notes.fetch import Clock, Download, fetch_reels, import_export, ytdlp_command, ytdlp_download
-from reel_notes.store import Extraction, Status, Store
+from reel_runbooks.cli import main
+from reel_runbooks.config import load_config
+from reel_runbooks.fetch import Clock, Download, fetch_reels, import_export, ytdlp_command, ytdlp_download
+from reel_runbooks.store import Extraction, Status, Store
 
 
 class FakeClock:
@@ -45,7 +45,7 @@ def export_file(tmp_path, codes, name="saved_posts.json", newest=1765000000):
 
 
 def setup(isolated_config_root, tmp_path):
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {tmp_path / 'kb'}\nwork_path: {tmp_path / 'work'}\n")
     return load_config()
@@ -243,7 +243,7 @@ def test_url_goes_after_a_double_dash_so_it_can_never_be_read_as_an_option():
 
 def test_import_command_records_reels_without_downloading(isolated_config_root, tmp_path, monkeypatch, capsys):
     cfg = setup(isolated_config_root, tmp_path)
-    monkeypatch.setattr("reel_notes.cli.ytdlp_download", lambda *a: (_ for _ in ()).throw(AssertionError("network")))
+    monkeypatch.setattr("reel_runbooks.cli.ytdlp_download", lambda *a: (_ for _ in ()).throw(AssertionError("network")))
     export = export_file(tmp_path, ["a", "b", "post-x"])
     assert main(["import", str(export)]) == 0
     assert "imported 2" in capsys.readouterr().out
@@ -259,10 +259,10 @@ def test_fetch_command_wires_count_sleep_and_retry(isolated_config_root, tmp_pat
 
     def fake(cfg, store, count, sleep, *args, **kw):
         seen.update(count=count, sleep=sleep, retry=kw.get("retry_unavailable"))
-        from reel_notes.fetch import FetchSummary
+        from reel_runbooks.fetch import FetchSummary
         return FetchSummary()
 
-    monkeypatch.setattr("reel_notes.cli.fetch_reels", fake)
+    monkeypatch.setattr("reel_runbooks.cli.fetch_reels", fake)
     assert main(["fetch", "--count", "3"]) == 0
     assert seen == {"count": 3, "sleep": 20.0, "retry": False}
     assert main(["fetch", "--count", "1", "--sleep", "5", "--retry-unavailable"]) == 0
@@ -275,10 +275,10 @@ def test_fetch_export_command_imports_then_fetches(isolated_config_root, tmp_pat
 
     def fake(cfg, store, count, sleep, *args, **kw):
         seen.update(count=count, sleep=sleep, saved=[r.shortcode for r in store.next_reels(10)])
-        from reel_notes.fetch import FetchSummary
+        from reel_runbooks.fetch import FetchSummary
         return FetchSummary()
 
-    monkeypatch.setattr("reel_notes.cli.fetch_reels", fake)
+    monkeypatch.setattr("reel_runbooks.cli.fetch_reels", fake)
     export = export_file(tmp_path, ["a", "b"])
     assert main(["fetch-export", str(export), "--count", "3"]) == 0
     assert seen == {"count": 3, "sleep": 20.0, "saved": ["a", "b"]}

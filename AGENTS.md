@@ -1,4 +1,4 @@
-# reel-notes: instructions for AI coding agents
+# reel-runbooks: instructions for AI coding agents
 The rules for every change:
 1. **Small, green, Conventional Commits.** One purpose per commit, `type(scope): subject`,
    tests in the same commit, `make check` passes at every commit.
@@ -13,7 +13,7 @@ Project rules:
 - Tests use `tmp_path` and fakes. No test touches the real `~/.config`, the real notes folder or database,
   the network or Instagram. `TOOLS_CONFIG` redirects the config root.
 - All state lives in the SQLite database. Notes, transcripts, index pages and the site are generated views.
-- Config lives in `~/.config/jq-tools/reel-notes/`. It is created once and never rewritten.
+- Config lives in `~/.config/jq-tools/reel-runbooks/`. It is created once and never rewritten.
 - No Instagram login, cookies, CAPTCHA bypass or write actions.
 - Never commit Instagram exports, notes, transcripts, videos, databases, cookies or sessions.
 Commands: `make test`, `make check` (everything CI runs), `make hooks`.

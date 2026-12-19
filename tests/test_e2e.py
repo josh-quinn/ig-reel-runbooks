@@ -6,17 +6,17 @@ from stubs import put_reel
 from test_assemble import BODY
 from test_cli import fake_tools
 
-from reel_notes.cli import main
-from reel_notes.config import load_config
-from reel_notes.store import Status, Store
+from reel_runbooks.cli import main
+from reel_runbooks.config import load_config
+from reel_runbooks.store import Status, Store
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reel.mp4"
 
 
 def test_fixture_reel_goes_from_downloaded_to_noted_in_the_database_with_no_media(isolated_config_root, tmp_path, monkeypatch):
-    monkeypatch.setattr("reel_notes.cli.Tools", fake_tools)
+    monkeypatch.setattr("reel_runbooks.cli.Tools", fake_tools)
     kb, work = tmp_path / "kb", tmp_path / "work"
-    config = isolated_config_root / "reel-notes" / "config.yaml"
+    config = isolated_config_root / "reel-runbooks" / "config.yaml"
     config.parent.mkdir(parents=True)
     config.write_text(f"kb_path: {kb}\nwork_path: {work}\n")
     video = work / "downloads" / "e2e1.mp4"

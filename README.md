@@ -1,13 +1,13 @@
 <div align="center">
 
-# reel-notes
+# ig-reel-runbooks
 
 **Turn the Instagram reels you save into a searchable library of ready-to-run runbooks.**
 
 Saved a reel about a GitHub repo, a dev tool or a good idea, and never got back to it?
-`reel-notes` listens to it, reads the on-screen text and writes the steps down, so trying it takes minutes.
+`reel-runbooks` listens to it, reads the on-screen text and writes the steps down, so trying it takes minutes.
 
-[![CI](https://github.com/josh-quinn/reel-notes/actions/workflows/ci.yml/badge.svg)](https://github.com/josh-quinn/reel-notes/actions/workflows/ci.yml)
+[![CI](https://github.com/josh-quinn/ig-reel-runbooks/actions/workflows/ci.yml/badge.svg)](https://github.com/josh-quinn/ig-reel-runbooks/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)](#install)
@@ -24,14 +24,14 @@ Saved a reel about a GitHub repo, a dev tool or a good idea, and never got back 
 
 <br>
 
-<a href="docs/architecture.html"><img src="docs/architecture.svg" alt="reel-notes architecture: Instagram export to one SQLite database, then generated notes, index and site" width="640"></a>
+<a href="docs/architecture.html"><img src="docs/architecture.svg" alt="reel-runbooks architecture: Instagram export to one SQLite database, then generated notes, index and site" width="640"></a>
 
 </div>
 
 ## Why
 
 You save reels to try things later. Later, digging them out on a phone, pausing to copy a command and
-hunting for the repo is the part that never happens. `reel-notes` does that work once, ahead of time.
+hunting for the repo is the part that never happens. `reel-runbooks` does that work once, ahead of time.
 
 | | |
 | --- | --- |
@@ -49,26 +49,26 @@ Built and run against a real library of 255 saved reels.
 You need a Mac with Apple Silicon and [Homebrew](https://brew.sh). Claude Code is needed only to write the notes.
 
 ```sh
-git clone https://github.com/josh-quinn/reel-notes.git reel-notes
-cd reel-notes
+git clone https://github.com/josh-quinn/ig-reel-runbooks.git reel-runbooks
+cd reel-runbooks
 ./scripts/install.sh
 ```
 
-The script installs `uv`, `ffmpeg`, `yt-dlp` and `mlx-whisper`, then this tool, then runs `reel-notes doctor` to
+The script installs `uv`, `ffmpeg`, `yt-dlp` and `mlx-whisper`, then this tool, then runs `reel-runbooks doctor` to
 confirm everything is found. The first transcription downloads the Whisper model (about 500 MB, once).
 
 Then, in five commands:
 
 ```sh
 # 1. record your saved reels (no download yet)
-reel-notes import path/to/saved_posts.json
+reel-runbooks import path/to/saved_posts.json
 # 2. download and extract the 10 newest
-reel-notes fetch --count 10
-# 3. ask Claude Code to write the notes (the reel-notes skill drives briefs and writers)
+reel-runbooks fetch --count 10
+# 3. ask Claude Code to write the notes (the reel-runbooks skill drives briefs and writers)
 # 4. write notes, index and site from the database
-reel-notes build
+reel-runbooks build
 # 5. find a runbook
-reel-notes search docker
+reel-runbooks search docker
 ```
 
 New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step at a time, with a diagram.
@@ -98,7 +98,7 @@ flowchart LR
     G --> H[notes, index, site]
 ```
 
-Every step reads and writes `reel-notes.db`. Fetch uses yt-dlp, extract uses ffmpeg, Whisper and Apple OCR, and the
+Every step reads and writes `reel-runbooks.db`. Fetch uses yt-dlp, extract uses ffmpeg, Whisper and Apple OCR, and the
 notes are written by Haiku writers inside Claude Code.
 
 1. **Import** reads your Instagram data export and records each reel as `saved`.
@@ -110,9 +110,9 @@ notes are written by Haiku writers inside Claude Code.
 
 ### One database, everything else is a view
 
-All state lives in one SQLite file, `reel-notes.db`. It holds every reel, its status, transcript, on-screen text,
+All state lives in one SQLite file, `reel-runbooks.db`. It holds every reel, its status, transcript, on-screen text,
 thumbnail and note. The notes folder, transcripts, index pages and site are a generated cache. Delete them, run
-`reel-notes build`, and they come back. Back up the database, not the views.
+`reel-runbooks build`, and they come back. Back up the database, not the views.
 
 Each reel moves through one status, so every run picks up where the last one stopped. A reel is identified by its
 Instagram shortcode, so importing a newer export never duplicates anything.
@@ -138,25 +138,25 @@ stateDiagram-v2
 | skipped | Nothing to note (no speech and no text) |
 | unavailable | Instagram does not show it without a login, so it is not retried unless you ask |
 
-Upgrading from the earlier file layout? Run `reel-notes migrate` once. It reads the old files without changing
+Upgrading from the earlier file layout? Run `reel-runbooks migrate` once. It reads the old files without changing
 them, backs up any existing database first and reports differences. See [Commands](#commands).
 
 ## Commands
 
-Install once with `uv tool install --editable .`, then run `reel-notes <command>`: `config`, `guard`, `budget`,
+Install once with `uv tool install --editable .`, then run `reel-runbooks <command>`: `config`, `guard`, `budget`,
 `extract`, `brief`, `assemble`, `import`, `fetch`, `fetch-export`, `finish`, `build`, `index`, `search`, `check`, `status`,
-`migrate`, `vocab`, `develop-prompt`, `site`, `doctor`. The `skills/reel-notes/SKILL.md` skill drives them.
+`migrate`, `vocab`, `develop-prompt`, `site`, `doctor`. The `skills/reel-runbooks/SKILL.md` skill drives them.
 
 | Command | What it does |
 | --- | --- |
-| `reel-notes import` | Record the reels in an export as `saved` |
-| `reel-notes fetch` | Download and extract the newest `saved` reels |
-| `reel-notes assemble` | Validate a written note and store it |
-| `reel-notes build` | Write notes, index and site from the database |
-| `reel-notes search` | Ranked full-text search with filters |
-| `reel-notes status` | Count of reels in each status |
-| `reel-notes check` | Database integrity and stray-file check |
-| `reel-notes doctor` | Check that every tool is installed |
+| `reel-runbooks import` | Record the reels in an export as `saved` |
+| `reel-runbooks fetch` | Download and extract the newest `saved` reels |
+| `reel-runbooks assemble` | Validate a written note and store it |
+| `reel-runbooks build` | Write notes, index and site from the database |
+| `reel-runbooks search` | Ranked full-text search with filters |
+| `reel-runbooks status` | Count of reels in each status |
+| `reel-runbooks check` | Database integrity and stray-file check |
+| `reel-runbooks doctor` | Check that every tool is installed |
 
 <details>
 <summary><b>Full command reference</b></summary>
@@ -169,7 +169,7 @@ Install once with `uv tool install --editable .`, then run `reel-notes <command>
   stopped. A reel Instagram withholds becomes `unavailable` and is skipped later unless `--retry-unavailable` is given.
 - `fetch-export <saved_posts.json> --count N [--sleep S]`: `import` then `fetch`.
 - `migrate`: one-time import of the old file layout (`processed.json`, the work `manifest.json`, `bundles/`, notes, transcripts,
-  thumbnails) into the database. An existing database is first copied to `reel-notes.db.bak-YYYYMMDD-HHMMSS`. Old files are only
+  thumbnails) into the database. An existing database is first copied to `reel-runbooks.db.bak-YYYYMMDD-HHMMSS`. Old files are only
   read, and after migrating nothing reads `processed.json` or `manifest.json` again. It prints `added N`, the count per status, `warnings: N` (old notes that fail today's validation are still imported) and
   `differences: N`, from rebuilding every note into a temporary folder and comparing it with the old note. Safe to run again.
 - `status`: prints how many reels are in each status (`saved`, `downloaded`, `extracted`, `noted`, `skipped`,
@@ -202,18 +202,18 @@ Install once with `uv tool install --editable .`, then run `reel-notes <command>
 
 ## Config
 
-Settings live in `~/.config/jq-tools/reel-notes/config.yaml`. The file is created with defaults on
+Settings live in `~/.config/jq-tools/reel-runbooks/config.yaml`. The file is created with defaults on
 first run and never rewritten afterwards. Set `TOOLS_CONFIG` to use a different root (tests do this).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `kb_path` | `~/development/reel-kb` | Where notes, transcripts, database and index are written |
-| `work_path` | `~/.local/share/reel-notes/work` | Scratch folder for downloaded videos, briefs and writer body files |
+| `work_path` | `~/.local/share/reel-runbooks/work` | Scratch folder for downloaded videos, briefs and writer body files |
 | `whisper_model` | `mlx-community/whisper-small-mlx` | mlx-whisper model used for transcription |
 | `frame_cap` | `12` | Most frames OCR'd per reel |
 | `keep_media` | `false` | Keep video, audio and frames after processing |
 | `connector_path` | `~/development/instagram-mcp` | Checkout of the audited instagram-mcp connector |
-| `db_path` | `<kb_path>/reel-notes.db` | SQLite database holding all reel state (empty uses the default) |
+| `db_path` | `<kb_path>/reel-runbooks.db` | SQLite database holding all reel state (empty uses the default) |
 
 ## Security
 
@@ -228,14 +228,14 @@ Each note is a runbook: an Overview, then one `### Tab:` per repo, tool, phase o
 two words, action verb first (`### Tab: Download repo`), written without numbers; the site numbers the tabs
 ("1. Download repo"). Each tab has a time
 estimate, a first action, numbered steps, a check and gotchas. Areas and types come from
-`~/.config/jq-tools/reel-notes/taxonomy.yaml` (created with defaults, never rewritten, edit freely). Topics and
+`~/.config/jq-tools/reel-runbooks/taxonomy.yaml` (created with defaults, never rewritten, edit freely). Topics and
 tags are open and reused from the KB. Thumbnails are kept in the database and written to `<kb>/thumbs/<shortcode>.jpg` by `build`. Notes must not contain HTML comment markers
 (validation rejects them). On the site, bare URLs become links and every fenced block is a narrow code box with a copy icon.
 
 ## Feedback
 
-Found a bug or want a feature? Open an [issue](https://github.com/josh-quinn/reel-notes/issues/new/choose). Report a security
-problem privately through a [security advisory](https://github.com/josh-quinn/reel-notes/security/advisories/new), as described in
+Found a bug or want a feature? Open an [issue](https://github.com/josh-quinn/ig-reel-runbooks/issues/new/choose). Report a security
+problem privately through a [security advisory](https://github.com/josh-quinn/ig-reel-runbooks/security/advisories/new), as described in
 [SECURITY.md](SECURITY.md). To contribute code, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Development

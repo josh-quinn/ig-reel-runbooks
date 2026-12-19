@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from reel_notes.adapters import EngineUnavailable, OcrMissing, ocr_text, transcribe
+from reel_runbooks.adapters import EngineUnavailable, OcrMissing, ocr_text, transcribe
 
 
 def test_transcribe_runs_mlx_whisper_and_reads_text(tmp_path):
@@ -41,7 +41,7 @@ def test_ocr_reports_missing_when_no_engine():
 def test_thumbnail_writes_a_jpeg_of_the_first_frame(tmp_path):
     import shutil
 
-    from reel_notes.adapters import thumbnail
+    from reel_runbooks.adapters import thumbnail
 
     if not shutil.which("ffmpeg"):
         pytest.skip("needs ffmpeg")

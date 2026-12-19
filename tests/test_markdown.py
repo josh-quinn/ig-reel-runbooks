@@ -1,4 +1,4 @@
-from reel_notes.markdown import to_html
+from reel_runbooks.markdown import to_html
 
 
 def test_headings_paragraphs_and_bold():
