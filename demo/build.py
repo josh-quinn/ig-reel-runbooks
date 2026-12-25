@@ -1,5 +1,7 @@
 """Build the demo site from 25 saved items. `uv run python demo/build.py`; the result is demo/site/ (not in git).
 
+`--pages` renews only the pages and the tour, in place, and leaves the posts and pictures as they are.
+
 It copies the library, keeps the chosen items in the copy, asks the real app for its answers and saves them beside the
 app's own pages. The pictures are the owner's saved posts, so demo/site/ is never committed.
 """
@@ -9,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -132,7 +135,7 @@ def pages(site: Path) -> None:
         text = source.read_text().replace("`/picture/${post.shortcode}`", "`pictures/${post.shortcode}.jpg`")
         (site / source.name).write_text(text)
     (site / "app.css").write_text((WEB / "app.css").read_text().replace('url("/fonts/', 'url("fonts/'))
-    shutil.copytree(WEB / "fonts", site / "fonts")
+    shutil.copytree(WEB / "fonts", site / "fonts", dirs_exist_ok=True)
     html = re.sub(r'(href|src)="/(?=\w)', r'\1="', (WEB / "index.html").read_text())
     scripts = '<script src="data.js"></script>\n<script src="mock.js"></script>\n'
     style, icons = '<link rel="stylesheet" href="app.css">', '<script src="icons.js">'
@@ -146,4 +149,4 @@ def pages(site: Path) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    pages(SITE) if "--pages" in sys.argv else main()

@@ -1,14 +1,54 @@
-.tour { position: fixed; inset: auto auto 16px 240px; margin: 0; width: min(340px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--outline); border-radius: 12px; background: var(--background); color: inherit; box-shadow: 0 12px 40px #0004; font-size: 13px; }
-.tour h2 { margin: 2px 0 6px; font-size: 15px; }
-.tour p { margin: 0; }
-.tour-at { font-size: 11px; opacity: .6; }
-.tour-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.tour-foot a { text-decoration: none; display: inline-flex; align-items: center; padding: 0 14px; min-height: 32px; border-radius: 8px; }
+/* The guided tour, after the Stitch screens "Guided Demo Welcome Dialog" and "Guided Tour Step 2". */
+.tour { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; background: none; color: inherit; pointer-events: none; }
+.tour-ring { position: fixed; border-radius: 10px; box-shadow: 0 0 0 2px #fff, 0 0 0 5px #2f6fed, 0 0 0 200vmax rgb(0 0 0 / 0.5); transition: left 0.25s, top 0.25s, width 0.25s, height 0.25s; }
+.tour-ring.still { transition: none; }
+.tour-ring::after { content: ""; position: absolute; inset: -5px; border-radius: 15px; box-shadow: 0 0 0 5px #2f6fed80; animation: tour-ring 1.6s ease-in-out infinite; }
+.tour-ring.none { box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.5); }
+.tour-ring.none::after { display: none; }
+/* The dialog has dimmed the page already, and its own text has to stay readable. */
+.in-dialog .tour-ring { box-shadow: 0 0 0 2px #fff, 0 0 0 5px #2f6fed; }
+@keyframes tour-ring { from, to { opacity: 0; } 50% { opacity: 1; } }
+
+.tour-card { position: fixed; width: min(340px, calc(100vw - 24px)); padding: 18px 20px 16px; border: 1px solid var(--surface-high); border-radius: 12px; background: var(--background); box-shadow: 0 20px 40px rgb(0 0 0 / 0.25); pointer-events: auto; }
+/* Each card puts the focus on its button. The outline is for people who use the keyboard. */
+.tour-card:focus, .tour-card:not(.keys) .primary { outline: none; }
+.tour-card::before { content: ""; position: absolute; width: 12px; height: 12px; background: inherit; border: inherit; border-width: 1px 0 0 1px; }
+.tour-card[data-side=""]::before { display: none; }
+.tour-card[data-side="below"]::before { left: calc(var(--x) - 6px); top: -7px; rotate: 45deg; }
+.tour-card[data-side="above"]::before { left: calc(var(--x) - 6px); bottom: -7px; rotate: 225deg; }
+.tour-card[data-side="right"]::before { top: calc(var(--y) - 6px); left: -7px; rotate: -45deg; }
+.tour-card[data-side="left"]::before { top: calc(var(--y) - 6px); right: -7px; rotate: 135deg; }
+.tour-card h2 { font: 600 16px/22px var(--display); letter-spacing: -0.32px; }
+.tour-card p { margin-top: 4px; color: var(--on-surface-variant); font: 400 13px/19px var(--sans); }
+
+.tour-at { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; font: 500 11px/14px var(--sans); color: var(--on-surface-variant); }
+.tour-at i { flex: 1; height: 3px; border-radius: 2px; background: var(--surface-high); }
+.tour-at .past { background: var(--outline); }
+.tour-at .here { background: var(--primary); }
+.tour-at span { margin-left: 8px; }
+
+.tour-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.tour-foot > * { height: 34px; padding: 0 14px; border-radius: 8px; }
+.tour-foot a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font: 500 12px/16px var(--sans); }
+.tour-foot svg { width: 15px; height: 15px; }
+.tour-leave { margin: 0 auto 0 -14px; color: var(--on-surface-variant); }
+.tour-wait { display: inline-flex; align-items: center; gap: 8px; padding: 0; color: var(--on-surface-variant); font: 500 12px/16px var(--sans); }
+.tour-wait::before { content: ""; width: 14px; height: 14px; border: 2px solid var(--surface-high); border-top-color: var(--primary); border-radius: 50%; animation: tour-wait 0.8s linear infinite; }
+@keyframes tour-wait { to { rotate: 1turn; } }
+
+.tour-card.wide { width: min(520px, calc(100vw - 24px)); padding: 28px 28px 20px; }
+.wide h2 { font: 700 22px/28px var(--display); }
+.wide p { font: 400 14px/21px var(--sans); }
+.wide ol { display: flex; flex-direction: column; gap: 14px; margin: 22px 0 4px; list-style: none; }
+.wide li { display: flex; align-items: center; gap: 14px; color: var(--on-surface-variant); font: 400 13px/18px var(--sans); }
+.wide li svg { width: 20px; height: 20px; color: var(--on-surface); }
+.wide li strong { display: block; color: var(--on-surface); font-weight: 600; }
+.wide .tour-foot { margin-top: 22px; }
+
+.tour-resume { position: fixed; left: 240px; bottom: 20px; z-index: 5; height: 36px; padding: 0 16px; border-radius: 18px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+
 .demo-file { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px dashed currentColor; border-radius: 8px; }
-.demo-file span span { display: block; opacity: .7; }
-dialog .tour { left: 16px; }
-.tour-target { outline: 3px solid #2f6fed !important; outline-offset: 2px; animation: tour-pulse 1.4s ease-in-out infinite; }
-@keyframes tour-pulse { 50% { outline-color: #2f6fed55; } }
-@media (prefers-reduced-motion: reduce) { .tour-target { animation: none; } }
-@media (max-width: 700px) { .tour { left: 16px; } }
-#message { inset: 64px auto auto 50%; transform: translateX(-50%); translate: none; margin: 0; }
+.demo-file span span { display: block; opacity: 0.7; }
+/* The card says the same as the app's messages, so there is one voice at a time. */
+[data-tour] #message { display: none; }
+@media (prefers-reduced-motion: reduce) { .tour-ring, .tour-ring::after, .tour-wait::before { transition: none; animation: none; } }

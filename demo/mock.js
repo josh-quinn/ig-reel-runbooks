@@ -3,6 +3,8 @@
 "use strict";
 {
   const data = window.DEMO;
+  // Every visit starts the same way. Only the app's own keys go: other pages may share this address.
+  for (const key of ["section", "view", "view-runbooks", "closed", "theme", "look"]) localStorage.removeItem(key);
   const all = new Map(data.posts.map((post) => [post.id, post]));
   const code = data.folders.Code;
   const others = Object.entries(data.folders).filter(([name]) => name !== "Code");
@@ -107,8 +109,9 @@
       later(3, () => {
         const post = all.get(id);
         const first = (post.caption || "This post").split("\n")[0];
+        const summary = data.runbook[id]?.runbook.summary ?? `Post by ${post.creator}: ${first}`;
         (state.results[id] ||= []).unshift({ id: state.nextId++, label, prompt: text || label, transcript: false,
-          created_at: Math.floor(Date.now() / 1000), text: `Prepared demo answer, no AI ran.\n\n- Post by ${post.creator}: ${first}\n- In the app, your own Claude account reads the post and writes this answer.` });
+          created_at: Math.floor(Date.now() / 1000), text: `${label}\n\n${summary}\n\nThis is a prepared demo answer. In the app, your own Claude account writes it.` });
         state.status.prompts = state.status.prompts.filter(([p, l]) => p !== id || l !== label);
       });
     }
@@ -137,7 +140,7 @@
       const id = Number(path.split("/")[3]);
       if (last === "prompt") return { prompt: `Build a small working example from the runbook "${data.post[id].runbook}".` };
       if (last === "develop") return prompt({ posts: [id], preset: "Fuller runbook" }) ?? {};
-      return { ...data.runbook[id], results: state.results[id] ?? [] };
+      return { ...data.runbook[id], results: (state.results[id] ?? []).filter((r) => r.label === "Fuller runbook") };
     }
     if (path === "/api/ai") {
       return structuredClone({ status: state.status, making: state.making, proposals: state.proposals, presets: data.ai.presets,

@@ -20,6 +20,31 @@ def test_pages_load_the_demo_files_from_any_folder(tmp_path):
     assert 'url("/' not in (tmp_path / "app.css").read_text()
 
 
+def test_the_tour_points_only_at_things_the_app_has():
+    app = "".join(path.read_text() for path in (ROOT / "app" / "web").glob("*.[jch]*"))
+    tour = (ROOT / "demo" / "tour.js").read_text()
+    pointed = {name for selector in re.findall(r"""(?:\$|querySelector(?:All)?)\(["`]([^"`]+)""", tour) for name in re.findall(r"[#.]([a-z][a-z-]+)", selector)}
+    assert {"organise", "has-runbook", "presets", "suggestions"} <= pointed
+    ours = {"tour", "demo-file", "primary"}
+    assert {name for name in pointed - ours if name not in app} == set()
+
+
+def test_new_pages_leave_the_posts_and_pictures_alone(tmp_path):
+    (tmp_path / "data.js").write_text("posts")
+    build.pages(tmp_path)
+    build.pages(tmp_path)
+    assert (tmp_path / "data.js").read_text() == "posts"
+
+
+def test_the_demo_forgets_the_last_visit_and_nothing_else():
+    app = (ROOT / "app" / "web" / "app.js").read_text()
+    mock = (ROOT / "demo" / "mock.js").read_text()
+    kept = set(re.findall(r'localStorage\.setItem\("([a-z-]+)"', app)) | {"theme", "look"}
+    cleared = set(re.findall(r'"([a-z-]+)"', re.search(r"for \(const key of \[(.*?)\]\)", mock).group(1)))
+    assert kept <= cleared
+    assert "localStorage.clear" not in mock
+
+
 def test_the_stand_in_answers_every_fixed_route_of_the_pages():
     pages = "".join(path.read_text() for path in (ROOT / "app" / "web").glob("*.js"))
     mock = (ROOT / "demo" / "mock.js").read_text()
