@@ -44,7 +44,7 @@ pub fn update(db: &mut Db, dir: &Path, full: bool, started_at: i64) -> Result<Do
         }
         tx.execute(
             "INSERT INTO updates (full, started_at, finished_at, new_posts, placed) VALUES (?, ?, unixepoch(), ?, ?)",
-            params![full, started_at, done.new, done.placed],
+            params![full, started_at, done.new as i64, done.placed as i64],
         )?;
         Ok(())
     })

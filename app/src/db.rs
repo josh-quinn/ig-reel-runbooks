@@ -788,7 +788,7 @@ fn back_up(conn: &Connection, database: &Path) -> Result<()> {
     let ending: String = conn.query_row(sql, [], |r| r.get(0))?;
     let mut backup = database.as_os_str().to_owned();
     backup.push(ending);
-    conn.backup(MAIN_DB, &backup, None)?;
+    conn.backup(MAIN_DB, &backup, None::<fn(rusqlite::backup::Progress)>)?;
     println!("Backed up the database to {}", Path::new(&backup).display());
     Ok(())
 }
@@ -845,10 +845,10 @@ fn copy(tx: &Transaction) -> Result<()> {
             continue;
         }
         let copied = tx.execute(&format!("INSERT INTO main.{into} {from}"), [])?;
-        let held: usize = tx.query_row(&format!("SELECT count(*) FROM old.{table}"), [], |r| {
+        let held: i64 = tx.query_row(&format!("SELECT count(*) FROM old.{table}"), [], |r| {
             r.get(0)
         })?;
-        if copied != held {
+        if copied as i64 != held {
             return Err(
                 format!("Moved {copied} of {held} rows of {table}. Nothing was changed.").into(),
             );
