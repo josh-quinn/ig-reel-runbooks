@@ -15,6 +15,8 @@ First public release.
 ### Changed
 - `fetch` reads reels from the database, not from an export file.
 - The notes folder, transcripts, index pages and site are generated views.
+### Fixed
+- `import` repairs accents and emoji that an Instagram export writes as separate bytes.
 ### Removed
 - The `processed.json` ledger, the work manifest and the `regen` command.
 

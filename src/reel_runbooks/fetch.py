@@ -84,13 +84,21 @@ def _label(values: list, name: str) -> str:
     return ""
 
 
+def _repair(text: str) -> str:
+    """Undo the export's encoding fault: it writes each UTF-8 byte as a character. Correct text comes back as it is."""
+    try:
+        return text.encode("latin-1").decode()
+    except UnicodeError:
+        return text
+
+
 def export_reels(export: Path) -> Iterator[Reel]:
     for item in json.loads(Path(export).read_text()):
         values = item["label_values"]
         match = re.search(r"instagram\.com/reel/([\w-]+)", _label(values, "URL"))
         if match:
             yield Reel(match.group(1), f"https://www.instagram.com/reel/{match.group(1)}/", _label(values, "Username"),
-                       _label(values, "Caption"), datetime.datetime.fromtimestamp(item["timestamp"]).date().isoformat())
+                       _repair(_label(values, "Caption")), datetime.datetime.fromtimestamp(item["timestamp"]).date().isoformat())
 
 
 def import_export(store: Store, export) -> int:

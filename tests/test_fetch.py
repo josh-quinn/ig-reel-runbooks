@@ -293,3 +293,17 @@ def test_status_prints_a_count_for_every_status_from_the_database(isolated_confi
     assert main(["status"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "saved: 1", "downloaded: 1", "extracted: 0", "noted: 0", "skipped: 0", "unavailable: 1"]
+
+
+def test_import_repairs_the_broken_accents_of_a_real_export(isolated_config_root, tmp_path):
+    cfg = setup(isolated_config_root, tmp_path)
+    export = export_file(tmp_path, ["a", "b"])
+    items = json.loads(export.read_text())
+    # Instagram writes each byte of the UTF-8 text as a character of its own.
+    items[0]["label_values"][2]["value"] = "café 🍜 it’s".encode().decode("latin-1")
+    items[1]["label_values"][2]["value"] = "café, already right"
+    export.write_text(json.dumps(items))
+    with Store(cfg.db_path) as store:
+        import_export(store, export)
+        assert store.get_reel("a").caption == "café 🍜 it’s"
+        assert store.get_reel("b").caption == "café, already right"
