@@ -6,6 +6,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
 from . import app
@@ -277,6 +278,7 @@ OPTIONS = {"search": SEARCH_OPTIONS, "import": [("--reels-only", {"action": "sto
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     parser = argparse.ArgumentParser(prog="reel-runbooks")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('ig-reel-runbooks')}")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, (run, help_text, positionals) in COMMANDS.items():
         command = sub.add_parser(name, help=help_text)

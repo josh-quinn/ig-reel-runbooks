@@ -1,6 +1,6 @@
 [project]
 name = "ig-reel-runbooks"
-version = "0.1.0"
+version = "1.0.0"
 description = "Turn saved Instagram reels into a local, searchable knowledge base of mini runbooks"
 readme = "README.md"
 license = "MIT"

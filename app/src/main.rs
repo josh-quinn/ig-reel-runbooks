@@ -21,6 +21,10 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["--version"] => {
+            println!("reel-runbooks-app {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         ["serve"] => {
             let config = Config::load(&Config::root()?)?;
             server::serve(config)

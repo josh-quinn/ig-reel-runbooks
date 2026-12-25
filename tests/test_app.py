@@ -1,6 +1,8 @@
 """The tool's side of the app: opening it, the one import and the check."""
 import json
 import os
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -72,3 +74,11 @@ def test_the_check_names_a_missing_app_and_stays_ready():
                                   system=("Darwin", "arm64")))
     assert ok
     assert any("reel-runbooks-app" in line and "scripts/install.sh" in line for line in lines)
+
+
+def test_both_programs_are_version_1_0_0(capsys):
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert capsys.readouterr().out == "reel-runbooks 1.0.0\n"
+    crate = tomllib.loads((Path(__file__).parents[1] / "app" / "Cargo.toml").read_text())
+    assert crate["package"]["version"] == "1.0.0"
