@@ -3,6 +3,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 ### Added
 - In the app, "Update" without an update program explains Instagram's export and imports the chosen files.
+### Changed
+- The app opens in the bordered style unless you chose plain under Appearance.
 ### Fixed
 - The collections of Instagram's own export are imported, with the posts that only they list.
 

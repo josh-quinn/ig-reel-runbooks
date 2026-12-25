@@ -69,8 +69,8 @@ rows: four cards wide beside the open panel on a 1728px screen, five or six with
 1240px the panel slides over the posts.
 
 **Appearance** (the sun or moon in the header) holds two choices, kept in the browser: mode (light, dark) changes only the
-colours above, and style (plain, bordered) changes how regions are separated. Plain is the default and is what this document
-describes.
+colours above, and style (bordered, plain) changes how regions are separated. Bordered is the default. This document
+describes plain, and bordered builds on it.
 
 **Bordered** follows the Stitch screen "Saved Posts Workspace — Dark Gallery" (`395475e2aeab43169999cf934121d8b2`). It is one block
 at the end of `web/app.css`, so a rule for plain never needs to know about it:

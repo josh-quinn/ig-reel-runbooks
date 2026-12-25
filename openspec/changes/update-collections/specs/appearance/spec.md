@@ -7,7 +7,7 @@ Lets the owner choose how the app separates its regions and items, independent o
 
 ### Requirement: Plain and bordered style
 The app SHALL offer a plain style, separated by space, and a bordered style, with lines around the sidebar, the side panel and
-each item. Both SHALL work in light and dark. The choice SHALL be remembered, and plain SHALL be the default.
+each item. Both SHALL work in light and dark. The choice SHALL be remembered, and bordered SHALL be the default.
 
 #### Scenario: Reload
 - **WHEN** the owner chooses bordered and dark and reloads

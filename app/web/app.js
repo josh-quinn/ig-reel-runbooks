@@ -1081,7 +1081,7 @@ async function review() {
 
 /* Start */
 
-const LOOKS = { theme: ["light", "dark"], look: ["plain", "bordered"] };
+const LOOKS = { theme: ["light", "dark"], look: ["bordered", "plain"] };
 
 function dress() {
   const { dataset } = document.documentElement;
