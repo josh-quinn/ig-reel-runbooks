@@ -2,7 +2,7 @@
 
 use crate::{Result, db::Db};
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -198,6 +198,9 @@ fn read_collections(dir: &Path) -> Result<Vec<Collection>> {
         // The order of a directory is random; new folders should not be.
         found.sort_by(|a, b| a.name.cmp(&b.name));
     }
+    if found.is_empty() {
+        return official_collections(dir);
+    }
     for collection in &mut found {
         // Only a file directly inside `folders`.
         let name = Path::new(&collection.file)
@@ -209,6 +212,37 @@ fn read_collections(dir: &Path) -> Result<Vec<Collection>> {
         };
         let urls = collection.posts.iter().map(|post| label(post, "URL"));
         collection.shortcodes = urls.filter_map(shortcode).collect();
+    }
+    Ok(found)
+}
+
+/// Instagram's own download keeps every collection in one file. Its entries have no date of their own, so each takes
+/// the collection's.
+fn official_collections(dir: &Path) -> Result<Vec<Collection>> {
+    let file = dir.join("saved_collections.json");
+    if !file.exists() {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for row in read_json(&file)?.as_array().into_iter().flatten() {
+        let name = decode(label(row, "Name")).trim().to_string();
+        let values = row["label_values"].as_array().into_iter().flatten();
+        let posts: Vec<Value> = values
+            .filter(|v| v["title"] == "Media")
+            .flat_map(|v| v["dict"].as_array().into_iter().flatten())
+            .map(|media| json!({"timestamp": row["timestamp"], "label_values": media["dict"]}))
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        let urls = posts.iter().map(|post| label(post, "URL"));
+        found.push(Collection {
+            name,
+            ids: Vec::new(),
+            file: String::new(),
+            shortcodes: urls.filter_map(shortcode).collect(),
+            posts,
+        });
     }
     Ok(found)
 }
@@ -412,7 +446,6 @@ mod tests {
     use super::*;
     use crate::db::Section;
     use crate::{db::Filter, sample, test_dir};
-    use serde_json::json;
 
     fn library(name: &str) -> (Db, std::path::PathBuf) {
         let dir = test_dir(name);
@@ -717,6 +750,36 @@ mod tests {
         db.conn
             .query_row(sql, [code], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
+    }
+
+    #[test]
+    fn reads_the_collections_of_instagrams_own_download() {
+        let dir = test_dir("official");
+        let mut db = Db::open(&dir.join("data/app.db"), &dir.join("data")).unwrap();
+        let url = |code: &str| json!({"label": "URL", "value": format!("https://www.instagram.com/p/{code}/")});
+        let listed = json!([{"timestamp": 100, "label_values": [url("AAA")]}]);
+        let collections = json!([{"timestamp": 50, "label_values": [
+            {"label": "Name", "value": "Art"},
+            {"title": "Media", "dict": [{"dict": [url("AAA")]}, {"dict": [url("BBB")]}]}]}]);
+        std::fs::write(dir.join("saved_posts.json"), listed.to_string()).unwrap();
+        std::fs::write(dir.join("saved_collections.json"), collections.to_string()).unwrap();
+
+        let done = run(&mut db, &dir).unwrap();
+        assert_eq!((done.new, done.placed), (2, 2));
+        assert_eq!(
+            count(
+                &db,
+                Filter {
+                    group: Some(Some(group(&db, "Art"))),
+                    ..Filter::default()
+                }
+            ),
+            2
+        );
+        assert_eq!(saved(&db, "AAA"), (100, true));
+        assert_eq!(saved(&db, "BBB"), (50, false));
+        let done = run(&mut db, &dir).unwrap();
+        assert_eq!((done.new, done.placed), (0, 0));
     }
 
     #[test]
