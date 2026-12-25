@@ -30,7 +30,7 @@
 
 ## 5. Documents
 
-- [ ] 5.1 README, START-HERE, the skill, SECURITY, both diagrams and new screenshots with made-up posts; verify every command in them by running it
+- [x] 5.1 README, START-HERE, the skill, SECURITY, both diagrams and new screenshots with made-up posts; verify every command in them by running it
 - [x] 5.2 Changelog for 1.0.0 with the breaking changes and what to do about each
 
 ## 6. Before anything is public
