@@ -15,3 +15,4 @@ becomes "Superseded by NNNN".
 | [0007](0007-shared-database.md) | Keep the app's data in the reel-runbooks database | Accepted |
 | [0008](0008-runbook-pipeline.md) | Make runbooks by running reel-runbooks one reel at a time | Accepted |
 | [0009](0009-updates-through-a-program.md) | Update from Instagram through a program that the owner configures | Accepted |
+| [0010](0010-one-repository-and-app-without-the-generated-site.md) | One repository and one product, without the generated site | Accepted |
