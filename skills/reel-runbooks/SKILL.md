@@ -19,7 +19,7 @@ reel-runbooks guard
 ```
 
 2. List the saved reels (all, or the collection the user names) with the Instagram connector's read tools. Keep
-   only reels the database does not already hold (`reel-runbooks import` records an export's reels as `saved`).
+   only reels the database does not already hold (`reel-runbooks import` records an export's reels as `saved` and brings its posts into the app, which `reel-runbooks app` opens).
 3. Before every Instagram request, take one unit of budget. Exit 3 means the hourly or daily limit is used up:
    stop, tell the user how many reels remain, and finish what is already downloaded. The next run resumes.
 

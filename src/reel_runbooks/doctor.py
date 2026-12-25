@@ -4,6 +4,8 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import app
+
 
 @dataclass(frozen=True)
 class Check:
@@ -25,6 +27,7 @@ TOOLS = (
     Tool("ffmpeg", True, "brew install ffmpeg", "audio, frames and thumbnails"),
     Tool("mlx_whisper", True, "uv tool install mlx-whisper", "speech to text"),
     Tool("yt-dlp", True, "brew install yt-dlp", "download public reels without login"),
+    Tool(app.PROGRAM, False, app.INSTALL_HINT, "the app"),
     Tool("claude", False, "https://claude.com/claude-code", "writes the notes (Haiku subagents)"),
     Tool("node", False, "brew install node", "only for the site's JavaScript tests"),
 )

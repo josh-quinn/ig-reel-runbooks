@@ -1,11 +1,14 @@
 import argparse
 import logging
+import os
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+from . import app
 from .assemble import AssembleError, assemble_note
 from .brief import write_batches, write_briefs
 from .bundle import Reel
@@ -93,9 +96,28 @@ def cmd_assemble(args) -> int:
     return 1
 
 
+def cmd_app(args) -> int:
+    program = app.find()
+    if program is None:
+        print(f"the app is not installed; {app.INSTALL_HINT}", file=sys.stderr)
+        return 1
+    os.execv(program, [program, "serve"])  # Ctrl+C and the exit code are the app's own
+
+
 def cmd_import(args) -> int:
+    export = Path(args.export)
+    saved = export / "saved_posts.json" if export.is_dir() else export
     with Store(load_config().db_path) as store:
-        print(f"imported {import_export(store, args.export)}")
+        print(f"imported {import_export(store, saved)}", flush=True)
+    if args.reels_only:
+        return 0
+    program = app.find()
+    if program is None:
+        print(f"the posts were not imported into the app: it is not installed; {app.INSTALL_HINT}")
+    elif saved.name != "saved_posts.json":
+        print("the posts were not imported into the app: it reads an export folder with saved_posts.json")
+    else:
+        return subprocess.run([program, "import", str(saved.parent)]).returncode
     return 0
 
 
@@ -226,7 +248,8 @@ COMMANDS = {
     "extract": (cmd_extract, "transcribe and OCR the downloaded reels, store the text in the database", []),
     "brief": (cmd_brief, "write small writer brief files and batch files for extracted reels", ["shortcode..."]),
     "assemble": (cmd_assemble, "validate a writer's body file, store the note and mark the reel noted", ["shortcode", "body_file"]),
-    "import": (cmd_import, "record the reels in an Instagram export as saved in the database (no network)", ["export"]),
+    "app": (cmd_app, "start the app and print its address", []),
+    "import": (cmd_import, "import an Instagram export: its reels, and its posts and collections into the app (no network)", ["export"]),
     "fetch": (cmd_fetch, "download the N newest saved reels, or the named ones, from the database (no login), extract, brief",
               ["shortcode*"]),
     "fetch-export": (cmd_fetch_export, "import an Instagram export, then fetch the next N saved reels", ["export"]),
@@ -247,7 +270,7 @@ COMMANDS = {
 FETCH_OPTIONS = [("--count", {"type": int, "required": True}), ("--sleep", {"type": float, "default": 20.0})]
 SEARCH_OPTIONS = [(f"--{name}", {}) for name in ("area", "topic", "type", "tag", "creator")] + [
     ("--from", {"dest": "date_from"}), ("--to", {"dest": "date_to"})]
-OPTIONS = {"search": SEARCH_OPTIONS, "fetch-export": FETCH_OPTIONS,
+OPTIONS = {"search": SEARCH_OPTIONS, "import": [("--reels-only", {"action": "store_true"})], "fetch-export": FETCH_OPTIONS,
            "fetch": [("--count", {"type": int}), FETCH_OPTIONS[1], ("--retry-unavailable", {"action": "store_true"})]}
 
 

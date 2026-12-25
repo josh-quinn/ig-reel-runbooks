@@ -60,7 +60,7 @@ def test_every_documented_command_runs_on_the_fixture(isolated_config_root, tmp_
     assert main(["budget", "spend"]) == 0
     assert main(["guard"]) == 2
     assert main(["config"]) == 0
-    assert set(COMMANDS) == {"config", "guard", "budget", "extract", "finish", "build", "index", "search", "check", "status", "vocab", "develop-prompt", "site", "brief", "assemble", "fetch-export", "doctor", "import", "fetch", "migrate"}
+    assert set(COMMANDS) == {"config", "guard", "budget", "extract", "finish", "build", "index", "search", "check", "status", "vocab", "develop-prompt", "site", "brief", "assemble", "fetch-export", "doctor", "app", "import", "fetch", "migrate"}
 
 
 def test_extract_skips_a_downloaded_reel_with_no_video_and_one_with_nothing_to_read(isolated_config_root, tmp_path, capsys, monkeypatch):

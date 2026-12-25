@@ -328,7 +328,7 @@ impl Maker {
             {"label": "Caption", "value": post.caption}]}]);
         let file = self.config.data_dir.join("reel-runbooks-app.json");
         std::fs::write(&file, export.to_string())?;
-        let imported = self.tool_ok(&["import", &file.display().to_string()]);
+        let imported = self.tool_ok(&["import", "--reels-only", &file.display().to_string()]);
         std::fs::remove_file(&file)?;
         imported.map(|_| ())
     }
@@ -472,7 +472,7 @@ fi
 echo "$*" >> $D/calls
 case "$1" in
 doctor) cat $D/doctor; grep -q ^MISSING $D/doctor && exit 1;;
-import) cp "$2" $D/export.json;;
+import) cp "$3" $D/export.json;;
 fetch)
   if grep -qs $3 $D/slow; then sleep 60 & echo $! > $D/child; wait; fi
   if grep -qs $3 $D/limited; then echo 'rate limited, stopping'; exit 3; fi

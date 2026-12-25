@@ -145,11 +145,12 @@ them, backs up any existing database first and reports differences. See [Command
 
 Install once with `uv tool install --editable .`, then run `reel-runbooks <command>`: `config`, `guard`, `budget`,
 `extract`, `brief`, `assemble`, `import`, `fetch`, `fetch-export`, `finish`, `build`, `index`, `search`, `check`, `status`,
-`migrate`, `vocab`, `develop-prompt`, `site`, `doctor`. The `skills/reel-runbooks/SKILL.md` skill drives them.
+`migrate`, `vocab`, `develop-prompt`, `site`, `doctor`, `app`. The `skills/reel-runbooks/SKILL.md` skill drives them.
 
 | Command | What it does |
 | --- | --- |
-| `reel-runbooks import` | Record the reels in an export as `saved` |
+| `reel-runbooks import` | Import an export: its reels, and its posts and collections into the app |
+| `reel-runbooks app` | Start the app and print its address |
 | `reel-runbooks fetch` | Download and extract the newest `saved` reels (`--count N`), or the shortcodes you name, each from the step it stopped at |
 | `reel-runbooks assemble` | Validate a written note and store it |
 | `reel-runbooks build` | Write notes, index and site from the database |
