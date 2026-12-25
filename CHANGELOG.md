@@ -13,7 +13,7 @@ First public release.
 - Git hooks for Conventional Commits and secret scanning, a `check` target, ADRs and this changelog.
 - Lint (ruff) in CI and `make check`, issue and pull request templates, and `docs/README.md`.
 ### Changed
-- `fetch` reads reels from the database, not from an export file.
+- `fetch` reads reels from the database, not from an export file. It also takes shortcodes, and resumes each from the step it stopped at.
 - The notes folder, transcripts, index pages and site are generated views.
 ### Fixed
 - `import` repairs accents and emoji that an Instagram export writes as separate bytes.

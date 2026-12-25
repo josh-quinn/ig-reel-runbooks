@@ -9,7 +9,7 @@ import random
 import re
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -110,9 +110,10 @@ def import_export(store: Store, export) -> int:
 
 def fetch_reels(cfg: Config, store: Store, count: int, sleep: float, downloader: Downloader, extract: Extractor,
                 clock: Clock, executor: Executor, emit: Callable[[str], None] = print,
-                rand: Callable[[float, float], float] = random.uniform, retry_unavailable: bool = False) -> FetchSummary:
+                rand: Callable[[float, float], float] = random.uniform, retry_unavailable: bool = False, shortcodes: Sequence[str] = ()) -> FetchSummary:
+    """Fetch the `count` newest saved reels, or the ones named in `shortcodes`, each from the step it stopped at."""
     wanted = (Status.SAVED, Status.UNAVAILABLE) if retry_unavailable else (Status.SAVED,)
-    todo = store.next_reels(count, wanted)
+    todo = [store.get_reel(code) for code in shortcodes] if shortcodes else store.next_reels(count, wanted)
     (cfg.work_path / "downloads").mkdir(parents=True, exist_ok=True)
     summary, awaiting = FetchSummary(), []
 
@@ -143,19 +144,27 @@ def fetch_reels(cfg: Config, store: Store, count: int, sleep: float, downloader:
             summary.extract_seconds.append(seconds)
             emit(f"extracted {reel.shortcode}")
             awaiting.append(reel.shortcode)
-            if len(awaiting) == BATCH_SIZE:
+            if len(awaiting) >= BATCH_SIZE:
                 flush()
 
+    for reel in [r for r in todo if r.status in (Status.EXTRACTED, Status.NOTED, Status.SKIPPED)]:
+        todo.remove(reel)
+        if reel.status is Status.EXTRACTED:
+            awaiting.append(reel.shortcode)
+        else:
+            emit(f"left {reel.shortcode}: {reel.status}")
     for n, reel in enumerate(todo):
         started = clock.monotonic()
         video = cfg.work_path / "downloads" / f"{reel.shortcode}.mp4"
-        result = downloader(reel.url, video)
+        have_video = reel.status is Status.DOWNLOADED and video.exists()
+        result = Download(ok=True) if have_video else downloader(reel.url, video)
         summary.download_seconds.append(clock.monotonic() - started)
         pending = None
         if result.ok:
             if reel.status is Status.UNAVAILABLE:
                 store.move(reel.shortcode, Status.SAVED)
-            store.move(reel.shortcode, Status.DOWNLOADED)
+            if reel.status is not Status.DOWNLOADED:
+                store.move(reel.shortcode, Status.DOWNLOADED)
             reel = Reel(reel.shortcode, reel.url, reel.author, reel.caption, reel.saved_date)
             summary.fetched += 1
             emit(f"fetched {reel.shortcode}")
@@ -169,7 +178,7 @@ def fetch_reels(cfg: Config, store: Store, count: int, sleep: float, downloader:
                 summary.rate_limited = True
                 emit("rate limited, stopping")
                 break
-        if n < len(todo) - 1:
+        if n < len(todo) - 1 and not have_video:
             remaining = sleep * rand(*PAUSE_RANGE) - (clock.monotonic() - started)
             if remaining > 0:
                 clock.sleep(remaining)

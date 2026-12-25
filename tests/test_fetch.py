@@ -307,3 +307,52 @@ def test_import_repairs_the_broken_accents_of_a_real_export(isolated_config_root
         import_export(store, export)
         assert store.get_reel("a").caption == "café 🍜 it’s"
         assert store.get_reel("b").caption == "café, already right"
+
+
+def test_fetch_takes_only_the_named_reels(isolated_config_root, tmp_path):
+    cfg = setup(isolated_config_root, tmp_path)
+    with seeded(cfg, tmp_path, ["a", "b", "c"]) as store:
+        _, lines = run(cfg, store, 0, FakeClock(), shortcodes=["c", "a"])
+        assert [line for line in lines if line.startswith("fetched")] == ["fetched c", "fetched a"]
+        assert statuses(store, "abc") == {"a": Status.EXTRACTED, "b": Status.SAVED, "c": Status.EXTRACTED}
+
+
+def test_a_named_reel_goes_on_from_where_it_stopped(isolated_config_root, tmp_path):
+    cfg = setup(isolated_config_root, tmp_path)
+    with seeded(cfg, tmp_path, ["have-video", "lost-video", "have-text", "hidden", "nothing"]) as store:
+        for code in ("have-video", "lost-video", "have-text"):
+            store.move(code, Status.DOWNLOADED)
+        store.store_extraction(Extraction("have-text", "talk", "", b"jpg"))
+        store.move("hidden", Status.UNAVAILABLE)
+        store.move("nothing", Status.SKIPPED)
+        video = cfg.work_path / "downloads" / "have-video.mp4"
+        video.parent.mkdir(parents=True)
+        video.write_bytes(b"v")
+        asked = []
+
+        def download(url, dest):
+            asked.append(dest.stem)
+            dest.write_bytes(b"v")
+            return Download(ok=True)
+
+        codes = ["have-video", "lost-video", "have-text", "hidden", "nothing"]
+        _, lines = run(cfg, store, 0, FakeClock(), download, shortcodes=codes)
+        assert asked == ["lost-video", "hidden"]
+        assert set(statuses(store, codes[:4]).values()) == {Status.EXTRACTED}
+        assert "left nothing: skipped" in lines
+        batch = Path(next(line for line in lines if line.startswith("batch ")).removeprefix("batch ")).read_text()
+        assert all(f"- {code}: read" in batch for code in codes[:4])
+
+
+def test_fetch_command_refuses_an_unknown_reel_and_needs_a_choice(isolated_config_root, tmp_path, capsys, monkeypatch):
+    cfg = setup(isolated_config_root, tmp_path)
+    monkeypatch.setattr("reel_runbooks.cli.ytdlp_download", lambda url, dest: Download(ok=False, error="asked for " + url))
+    with seeded(cfg, tmp_path, ["-dash"]):
+        pass
+    assert main(["fetch", "--", "nope"]) == 1
+    assert "nope" in capsys.readouterr().err
+    assert main(["fetch"]) == 2
+    assert main(["fetch", "--count", "1", "--", "-dash"]) == 2
+    capsys.readouterr()
+    assert main(["fetch", "--", "-dash"]) == 0
+    assert "failed -dash asked for https://www.instagram.com/reel/-dash/" in capsys.readouterr().out

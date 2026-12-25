@@ -103,13 +103,20 @@ def _fetch(cfg, store, args) -> int:
     tools = Tools()
     summary = fetch_reels(cfg, store, args.count, args.sleep, ytdlp_download,
                           lambda reel, video: extract_reel(reel, video, cfg, tools), Clock(), ThreadPoolExecutor(max_workers=1),
-                          retry_unavailable=getattr(args, "retry_unavailable", False))
+                          retry_unavailable=getattr(args, "retry_unavailable", False), shortcodes=getattr(args, "shortcode", ()))
     return 3 if summary.rate_limited else 0
 
 
 def cmd_fetch(args) -> int:
+    if bool(args.shortcode) == (args.count is not None):
+        print("give either --count N or the shortcodes to fetch", file=sys.stderr)
+        return 2
     cfg = load_config()
     with Store(cfg.db_path) as store:
+        unknown = [code for code in args.shortcode if store.get_reel(code) is None]
+        if unknown:
+            print(f"not in the database: {', '.join(unknown)}; import them first", file=sys.stderr)
+            return 1
         return _fetch(cfg, store, args)
 
 
@@ -220,7 +227,8 @@ COMMANDS = {
     "brief": (cmd_brief, "write small writer brief files and batch files for extracted reels", ["shortcode..."]),
     "assemble": (cmd_assemble, "validate a writer's body file, store the note and mark the reel noted", ["shortcode", "body_file"]),
     "import": (cmd_import, "record the reels in an Instagram export as saved in the database (no network)", ["export"]),
-    "fetch": (cmd_fetch, "download the N newest saved reels from the database (no login), extract, brief", []),
+    "fetch": (cmd_fetch, "download the N newest saved reels, or the named ones, from the database (no login), extract, brief",
+              ["shortcode*"]),
     "fetch-export": (cmd_fetch_export, "import an Instagram export, then fetch the next N saved reels", ["export"]),
     "finish": (cmd_finish, "deprecated: assemble now records the reel as noted", ["shortcode"]),
     "build": (cmd_build, "write notes, transcripts, thumbnails, index pages and the site from the database; only changed files", []),
@@ -240,7 +248,7 @@ FETCH_OPTIONS = [("--count", {"type": int, "required": True}), ("--sleep", {"typ
 SEARCH_OPTIONS = [(f"--{name}", {}) for name in ("area", "topic", "type", "tag", "creator")] + [
     ("--from", {"dest": "date_from"}), ("--to", {"dest": "date_to"})]
 OPTIONS = {"search": SEARCH_OPTIONS, "fetch-export": FETCH_OPTIONS,
-           "fetch": FETCH_OPTIONS + [("--retry-unavailable", {"action": "store_true"})]}
+           "fetch": [("--count", {"type": int}), FETCH_OPTIONS[1], ("--retry-unavailable", {"action": "store_true"})]}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -250,7 +258,8 @@ def main(argv: list[str] | None = None) -> int:
     for name, (run, help_text, positionals) in COMMANDS.items():
         command = sub.add_parser(name, help=help_text)
         for arg in positionals:
-            command.add_argument(arg.removesuffix("..."), nargs="?" if arg == "action" else "+" if arg.endswith("...") else None)
+            many = "+" if arg.endswith("...") else "*" if arg.endswith("*") else None
+            command.add_argument(arg.rstrip(".*"), nargs="?" if arg == "action" else many)
         for flag, kwargs in OPTIONS.get(name, []):
             command.add_argument(flag, **kwargs)
         command.set_defaults(run=run)

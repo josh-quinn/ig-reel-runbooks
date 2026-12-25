@@ -150,7 +150,7 @@ Install once with `uv tool install --editable .`, then run `reel-runbooks <comma
 | Command | What it does |
 | --- | --- |
 | `reel-runbooks import` | Record the reels in an export as `saved` |
-| `reel-runbooks fetch` | Download and extract the newest `saved` reels |
+| `reel-runbooks fetch` | Download and extract the newest `saved` reels (`--count N`), or the shortcodes you name, each from the step it stopped at |
 | `reel-runbooks assemble` | Validate a written note and store it |
 | `reel-runbooks build` | Write notes, index and site from the database |
 | `reel-runbooks search` | Ranked full-text search with filters |
