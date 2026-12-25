@@ -25,7 +25,7 @@ jobs:
       - name: Known vulnerabilities in locked dependencies
         run: |
           uv export --no-hashes --no-emit-project -q > requirements.txt
-          uvx pip-audit -r requirements.txt --no-deps --disable-pip
+          uvx pip-audit -r requirements.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
       - name: Static security scan
         run: uvx bandit -r src -q -ll   # fail on medium or high; the 7 known low findings are explained in docs/SECURITY-TESTING.md
       - name: Secret scan

@@ -50,3 +50,9 @@ uvx bandit -r src -q -ll
 gitleaks git . --no-banner --redact
 uv run pytest -q
 ```
+
+## Accepted finding: pillow CVE-2026-137940
+
+Ignored in `make check` and CI since 2026-12-25 because no fixed version exists. It is a crash in `ImageMath` integer division, and
+nothing here imports `ImageMath` (`frames.py` uses `Image`, `ImageChops` and `ImageStat`). Look again by 2027-02-01, and drop the
+ignore as soon as pillow ships a fix.
