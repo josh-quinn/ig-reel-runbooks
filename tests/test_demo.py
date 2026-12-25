@@ -1,0 +1,28 @@
+"""The demo site is the app's own pages with a stand-in server, so a change in the app can break it unnoticed."""
+import importlib.util
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
+spec = importlib.util.spec_from_file_location("demo_build", ROOT / "demo" / "build.py")
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+
+def test_pages_load_the_demo_files_from_any_folder(tmp_path):
+    build.pages(tmp_path)
+    html = (tmp_path / "index.html").read_text()
+    order = [html.index(name) for name in ("data.js", "mock.js", "app.js", "tour.js")]
+    assert order == sorted(order)
+    assert "tour.css" in html
+    assert not re.search(r'(href|src)="/', html)
+    assert "/picture/" not in (tmp_path / "app.js").read_text()
+    assert 'url("/' not in (tmp_path / "app.css").read_text()
+
+
+def test_the_stand_in_answers_every_fixed_route_of_the_pages():
+    pages = "".join(path.read_text() for path in (ROOT / "app" / "web").glob("*.js"))
+    mock = (ROOT / "demo" / "mock.js").read_text()
+    # The program behind Update never runs in the demo: the dialog with the export takes its place.
+    asked = set(re.findall(r'"(/api/[a-z/]+)', pages)) - {"/api/update", "/api/update/stop"}
+    assert {route for route in asked if f'"{route}"' not in mock} == set()
