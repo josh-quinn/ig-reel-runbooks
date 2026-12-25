@@ -51,4 +51,6 @@
 .demo-file span span { display: block; opacity: 0.7; }
 /* The card says the same as the app's messages, so there is one voice at a time. */
 [data-tour] #message { display: none; }
+/* Leaves room for the card on the right of a dialog, so it does not cover what it asks people to read. */
+@media (max-width: 1260px) { [data-tour] dialog { margin-left: 24px; } }
 @media (prefers-reduced-motion: reduce) { .tour-ring, .tour-ring::after, .tour-wait::before { transition: none; animation: none; } }

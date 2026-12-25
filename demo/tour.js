@@ -81,7 +81,7 @@
     if (!seen.has("sorted")) {
       const left = loose();
       return { id: "sorted", chapter: 1, title: left ? `${count(left, "post")} still loose` : "Every post has a folder",
-        text: left ? "You left them out, so they stay in Unsorted." : "Unsorted is empty. One Undo would put everything back.", target: folderRows, go: "Next: ask about a post", next: true };
+        text: left ? "You left them out, so they stay in Unsorted." : "Unsorted is empty. In the app, one Undo puts everything back.", target: folderRows, go: "Next: ask about a post", next: true };
     }
 
     const made = mock.books.has(star);
@@ -92,11 +92,11 @@
     }
     if (!seen.has("answered")) {
       if (mock.status.prompts.some(([id]) => id === star)) {
-        return { id: "asking", chapter: 2, title: "Claude is reading the post", text: "It gets the caption and the comments.", target: () => $("aside .result.running"), wait: true };
+        return { id: "asking", chapter: 2, title: "Claude is reading the post", text: "The app asks your own Claude account. The demo has the answer ready.", target: () => $("aside .result.running"), wait: true };
       }
       return mock.results[star]?.length
         ? { id: "answered", chapter: 2, title: "The answer stays with the post", text: "Open the post again and it is still here.", target: () => $("aside details.result"), go: "Next: make a runbook", next: true }
-        : { id: "ask", chapter: 2, title: "Ask for a summary", text: "One press, or type your own question below it.",
+        : { id: "ask", chapter: 2, title: "Ask for a summary", text: "One press. Claude reads the caption and the comments.",
           target: () => [...document.querySelectorAll("aside .presets button")].find((b) => b.textContent === "Summary"), go: "Summary" };
     }
     if (mock.making.queue.includes(star)) {
