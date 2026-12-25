@@ -21,7 +21,7 @@ def test_missing_tool_fails_with_an_install_hint():
 
 
 def test_optional_tools_do_not_fail_the_run(capsys):
-    checks = run_checks(which=lambda tool: None if tool in ("claude", "node") else f"/bin/{tool}", system=MAC)
+    checks = run_checks(which=lambda tool: None if tool in ("claude",) else f"/bin/{tool}", system=MAC)
     assert all(c.ok or not c.required for c in checks)
 
 

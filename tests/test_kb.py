@@ -49,7 +49,7 @@ def test_cleanup_honours_keep_media(tmp_path):
 
 def test_scan_passes_a_clean_kb_and_fails_on_session_files(tmp_path):
     kb = tmp_path / "kb"
-    for rel in ("notes/a1-ripgrep.md", "transcripts/a1.txt", "INDEX.md", "by-tool/ripgrep.md", "by-topic/repos.md", "site/a1.html"):
+    for rel in ("notes/a1-ripgrep.md", "transcripts/a1.txt", "INDEX.md", "by-tool/ripgrep.md", "by-topic/repos.md"):
         (kb / rel).parent.mkdir(parents=True, exist_ok=True)
         (kb / rel).write_text("x")
     for name in ("reel-runbooks.db", "reel-runbooks.db-wal", "reel-runbooks.db-shm"):
@@ -62,3 +62,11 @@ def test_scan_passes_a_clean_kb_and_fails_on_session_files(tmp_path):
     (kb / "notes" / "clip.mp4").write_bytes(b"v")
     problems = scan_kb(kb)
     assert any("cookies.json" in p for p in problems) and any("notes/clip.mp4" in p for p in problems) and any("thumbs/clip.mp4" in p for p in problems)
+
+
+def test_scan_reports_a_site_left_by_an_older_version_once(tmp_path):
+    for rel in ("site/index.html", "site/a1.html", "site/site.css", "site/note.js", "site/clip.mp4"):
+        (tmp_path / rel).parent.mkdir(exist_ok=True)
+        (tmp_path / rel).write_text("x")
+    assert scan_kb(tmp_path) == ["unexpected file in KB: site/clip.mp4",
+                                 "site/ was made by an older version and can be deleted"]

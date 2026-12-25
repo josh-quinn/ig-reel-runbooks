@@ -218,12 +218,6 @@ def cmd_doctor(args) -> int:
     return 0 if ok else 1
 
 
-def cmd_site(args) -> int:
-    cfg, result = _build((Section.SITE,))
-    print(f"site {cfg.kb_path / 'site' / 'index.html'} ({result.notes} notes)")
-    return 0
-
-
 def cmd_migrate(args) -> int:
     report = migrate(load_config(), datetime.now())
     if report.backup:
@@ -255,14 +249,13 @@ COMMANDS = {
               ["shortcode*"]),
     "fetch-export": (cmd_fetch_export, "import an Instagram export, then fetch the next N saved reels", ["export"]),
     "finish": (cmd_finish, "deprecated: assemble now records the reel as noted", ["shortcode"]),
-    "build": (cmd_build, "write notes, transcripts, thumbnails, index pages and the site from the database; only changed files", []),
+    "build": (cmd_build, "write notes, transcripts, thumbnails and index pages from the database; only changed files", []),
     "index": (cmd_index, "rebuild INDEX.md, by-tool/ and by-topic/ from the database", []),
     "search": (cmd_search, "ranked full-text search of the notes, with optional filters", ["words..."]),
     "check": (cmd_check, "fail if the database is damaged or the KB holds anything but notes, transcripts, index files and logs", []),
     "vocab": (cmd_vocab, "list allowed areas and types and the topics and tags already in the KB", []),
     "develop-prompt": (cmd_develop_prompt, "print the prompt that turns a note into a fuller runbook", ["shortcode"]),
     "doctor": (cmd_doctor, "check that the required tools are installed", []),
-    "site": (cmd_site, "write the static browsable site to <kb>/site", []),
     "migrate": (cmd_migrate, "one-time import of the old files (ledger, manifest, bundles, notes) into the database", []),
     "status": (cmd_status, "count reels in each status, from the database", []),
 }

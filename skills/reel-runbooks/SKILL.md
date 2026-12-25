@@ -58,7 +58,7 @@ reel-runbooks assemble <shortcode> <work>/bodies/<shortcode>.md
 reel-runbooks finish <shortcode>
 ```
 
-8. Write the views (notes, transcripts, thumbnails, index pages and the browsable site) from the database, check the
+8. Write the views (notes, transcripts, thumbnails, index pages) from the database, check the
    database and the KB holds no session or media files, and report the new count and average seconds per reel.
    `build` rewrites only files that changed.
 
@@ -67,11 +67,10 @@ reel-runbooks build
 reel-runbooks check
 ```
 
-To refresh only part of the views, `index` writes `INDEX.md`, `by-tool/` and `by-topic/`, and `site` writes the site.
+To refresh only part of the views, `index` writes `INDEX.md`, `by-tool/` and `by-topic/`.
 
 ```
 reel-runbooks index
-reel-runbooks site
 ```
 
 ## sync from an Instagram export
@@ -89,11 +88,9 @@ reel-runbooks fetch --count 25
 reel-runbooks fetch-export <saved_posts.json> --count 25
 ```
 
-## site
+## app
 
-`reel-runbooks site` writes `<kb>/site/index.html` (search, area, topic, type, tag and saved-date filters) and one
-page per note: overview beside the thumbnail (about 20 percent of the row), a numbered tab per runbook tab, code blocks with copy buttons, and a Develop runbook button. Open the
-file in a browser; it needs no network.
+`reel-runbooks app` starts the local app (saved posts and runbooks in folders) and prints its address. Ctrl+C stops it.
 
 ## search
 `reel-runbooks search <words>` finds notes by ranked full-text search over title, summary, author, overview and runbook. It

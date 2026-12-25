@@ -1,4 +1,4 @@
-"""Build every view (notes, transcripts, thumbnails, index pages, site) from the database, rewriting only what changed."""
+"""Build every view (notes, transcripts, thumbnails, index pages) from the database, rewriting only what changed."""
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -6,21 +6,18 @@ from .config import Config
 from .index import index_files
 from .kb import note_name
 from .notes import note_markdown
-from .site import site_files
 from .store import NoteView, Store
 
 
 class Section(StrEnum):
     NOTES = "notes"
     INDEX = "index"
-    SITE = "site"
 
 
 # The folders each section owns: files there that the database no longer explains are removed.
 OWNED: dict[Section, tuple[str, ...]] = {
     Section.NOTES: ("notes/*.md", "transcripts/*.txt", "thumbs/*.jpg"),
     Section.INDEX: ("by-tool/*.md", "by-topic/*.md"),
-    Section.SITE: ("site/*.html",),
 }
 
 
@@ -32,7 +29,7 @@ class BuildResult:
     removed: int
 
 
-def _render(cfg: Config, views: list[NoteView], section: Section) -> dict[str, bytes]:
+def _render(views: list[NoteView], section: Section) -> dict[str, bytes]:
     if section is Section.NOTES:
         files = {}
         for view in views:
@@ -42,15 +39,14 @@ def _render(cfg: Config, views: list[NoteView], section: Section) -> dict[str, b
             if view.thumbnail is not None:
                 files[f"thumbs/{code}.jpg"] = view.thumbnail
         return files
-    texts = index_files(views) if section is Section.INDEX else site_files(cfg, views)
-    return {path: text.encode() for path, text in texts.items()}
+    return {path: text.encode() for path, text in index_files(views).items()}
 
 
 def build(cfg: Config, store: Store, sections: tuple[Section, ...] = tuple(Section)) -> BuildResult:
     views = store.noted_views()
     written = unchanged = removed = 0
     for section in sections:
-        files = _render(cfg, views, section)
+        files = _render(views, section)
         for relative, data in files.items():
             path = cfg.kb_path / relative
             if path.exists() and path.read_bytes() == data:

@@ -51,7 +51,7 @@ def test_only_noted_reels_get_files(tmp_path, isolated_config_root):
         put_reel(store, "s1", Status.SAVED)
         build(cfg, store)
     assert sorted(snapshot(cfg.kb_path)) == [
-        "INDEX.md", "by-tool/stub-tool.md", "by-topic/repos.md", "notes/n1-stub-tool.md", "site/index.html", "site/n1.html",
+        "INDEX.md", "by-tool/stub-tool.md", "by-topic/repos.md", "notes/n1-stub-tool.md",
         "thumbs/n1.jpg", "transcripts/n1.txt"]
 
 
@@ -66,7 +66,7 @@ def test_second_build_writes_nothing_and_a_new_note_leaves_other_notes_untouched
         put_noted(store, "c3", tool="Fzf")
         build(cfg, store)
     mtime = lambda rel: (cfg.kb_path / rel).stat().st_mtime_ns  # noqa: E731
-    assert mtime("notes/a1-ripgrep.md") == mtime("notes/b2-zoxide-cd.md") == mtime("transcripts/a1.txt") == mtime("site/a1.html") == OLD * 10**9
+    assert mtime("notes/a1-ripgrep.md") == mtime("notes/b2-zoxide-cd.md") == mtime("transcripts/a1.txt") == OLD * 10**9
     assert mtime("notes/c3-fzf.md") != OLD * 10**9 and mtime("INDEX.md") != OLD * 10**9
 
 
@@ -76,7 +76,7 @@ def test_deleting_every_view_and_rebuilding_gives_identical_content(tmp_path, is
         two_notes(store)
         build(cfg, store)
         before = snapshot(cfg.kb_path)
-        for folder in ("notes", "transcripts", "thumbs", "by-tool", "by-topic", "site"):
+        for folder in ("notes", "transcripts", "thumbs", "by-tool", "by-topic"):
             for p in (cfg.kb_path / folder).iterdir():
                 p.unlink()
         (cfg.kb_path / "INDEX.md").unlink()
@@ -91,7 +91,7 @@ def test_a_hand_edited_note_is_overwritten_and_files_the_database_does_not_expla
         build(cfg, store)
         note = cfg.kb_path / "notes" / "a1-ripgrep.md"
         note.write_text("my edit")
-        leftovers = [cfg.kb_path / rel for rel in ("notes/gone-x.md", "by-tool/gone.md", "by-topic/gone.md", "site/gone.html", "thumbs/gone.jpg", "transcripts/gone.txt")]
+        leftovers = [cfg.kb_path / rel for rel in ("notes/gone-x.md", "by-tool/gone.md", "by-topic/gone.md", "thumbs/gone.jpg", "transcripts/gone.txt")]
         for path in leftovers:
             path.write_text("old")
         log = cfg.kb_path / "logs" / "run.log"
@@ -123,14 +123,13 @@ def test_index_pages_carry_category_fields(tmp_path, isolated_config_root):
     assert "../notes/b2-ripgrep.md" not in (kb / "by-topic" / "performance.md").read_text()
 
 
-def test_index_and_site_commands_build_only_their_own_section(tmp_path, isolated_config_root, capsys):
+def test_the_index_command_builds_only_its_own_section(tmp_path, isolated_config_root, capsys):
     cfg = fixture_config(tmp_path, isolated_config_root)
     with Store(cfg.db_path) as store:
         put_noted(store, "a1")
     assert main(["index"]) == 0
     assert sorted(snapshot(cfg.kb_path)) == ["INDEX.md", "by-tool/stub-tool.md", "by-topic/repos.md"]
-    assert main(["site"]) == 0 and "1 notes" in capsys.readouterr().out
-    assert (cfg.kb_path / "site" / "a1.html").exists() and not (cfg.kb_path / "notes").exists()
+    assert not (cfg.kb_path / "notes").exists()
     assert main(["build"]) == 0 and "built 1 notes" in capsys.readouterr().out
     assert (cfg.kb_path / "notes" / "a1-stub-tool.md").exists()
 
