@@ -36,7 +36,7 @@
 ## 6. Before anything is public
 
 - [x] 6.1 Search the branch and its commits for private names, paths and folder names, run `gitleaks`; verify that nothing is found
-- [ ] 6.2 With the owner's permission: switch the owner's machine as in the migration plan; verify equal counts, one update and one runbook
+- [x] 6.2 With the owner's permission: switch the owner's machine as in the migration plan; verify equal counts, one update and one runbook
 - [ ] 6.3 With the owner's permission: push the branch and open the pull request; verify that CI is green
 
 ## Workflow follow-up
