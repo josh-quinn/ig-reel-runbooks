@@ -1,14 +1,13 @@
-# saved-organiser
+# The Reel Runbooks app
 
 Browse and regroup your saved posts on your own Mac.
 
 ```
-cargo build --release
-./target/release/saved-organiser import ~/Downloads/instagram-export   # any export folder
-./target/release/saved-organiser serve                                # then open http://127.0.0.1:8737
+reel-runbooks import ~/Downloads/instagram-export   # any folder with saved_posts.json
+reel-runbooks app                                   # then open http://127.0.0.1:8737
 ```
 
-No export yet? `saved-organiser sample /tmp/sample-export` writes made-up posts to import.
+No export yet? `reel-runbooks-app sample /tmp/sample-export` writes made-up posts to import.
 Importing again adds new posts and keeps your own folders, names, icons and order. A collection that you renamed or moved
 here is still recognised.
 
@@ -45,12 +44,14 @@ list.
 the tabs of a runbook. In the folder list: up and down
 move, left and right close and open, `F2` rename.
 
-**Settings.** `~/.config/jq-tools/saved-organiser/config.yaml`; a missing line means its default.
+## Settings
+
+`~/.config/jq-tools/reel-runbooks/app.yaml`, created once; a missing line means its default.
 
 | Key | Default | |
 |---|---|---|
-| `data_dir` | `~/development/saved-organiser-data` | pictures |
-| `database` | the database of reel-runbooks | posts, folders and runbooks; without that tool, `stash.db` in `data_dir` |
+| `data_dir` | `~/development/reel-runbooks-data` | pictures |
+| `database` | the database of reel-runbooks | posts, folders and runbooks |
 | `port` | `8737` | |
 | `ai_command`, `ai_model` | `claude`, `sonnet` | |
 | `runbook_model` | `haiku` | writes new runbooks |

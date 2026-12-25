@@ -1,11 +1,12 @@
 <div align="center">
 
-# ig-reel-runbooks
+# Reel Runbooks
 
 **Turn the Instagram reels you save into a searchable library of ready-to-run runbooks.**
 
 Saved a reel about a GitHub repo, a dev tool or a good idea, and never got back to it?
 `reel-runbooks` listens to it, reads the on-screen text and writes the steps down, so trying it takes minutes.
+The app shows your saved posts and runbooks, and files them in folders.
 
 [![CI](https://github.com/josh-quinn/ig-reel-runbooks/actions/workflows/ci.yml/badge.svg)](https://github.com/josh-quinn/ig-reel-runbooks/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -13,7 +14,7 @@ Saved a reel about a GitHub repo, a dev tool or a good idea, and never got back 
 [![macOS Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white)](#install)
 [![uv](https://img.shields.io/badge/packaged%20with-uv-DE5FE9)](https://docs.astral.sh/uv/)
 [![SQLite](https://img.shields.io/badge/state-one%20SQLite%20file-003B57?logo=sqlite&logoColor=white)](#one-database-everything-else-is-a-view)
-[![Tests: 206](https://img.shields.io/badge/tests-206%20passing-brightgreen)](tests)
+[![Tests](https://img.shields.io/badge/tests-pytest%20and%20cargo-brightgreen)](tests)
 [![No login](https://img.shields.io/badge/Instagram-no%20login%20or%20cookies-success)](SECURITY.md)
 
 [Quick start](#quick-start) ·
@@ -24,7 +25,7 @@ Saved a reel about a GitHub repo, a dev tool or a good idea, and never got back 
 
 <br>
 
-<a href="docs/architecture.html"><img src="docs/architecture.svg" alt="reel-runbooks architecture: Instagram export to one SQLite database, then generated notes, index and site" width="640"></a>
+<a href="docs/architecture.html"><img src="docs/architecture.svg" alt="reel-runbooks architecture: Instagram export to one SQLite database, then generated notes and index" width="640"></a>
 
 </div>
 
@@ -37,7 +38,7 @@ hunting for the repo is the part that never happens. `reel-runbooks` does that w
 | --- | --- |
 | **A runbook per reel** | One tab per repo, tool or action, each with a time estimate, a first action, numbered steps, a check and gotchas. |
 | **Local and cheap** | Download, speech to text and OCR run on your Mac. Only note writing uses a small model, about 8k tokens per note. |
-| **Searchable** | Ranked full-text search by word, area, topic, type, tag, creator and saved date, from the terminal or a static site. |
+| **Searchable** | Ranked full-text search by word, area, topic, type, tag, creator and saved date, from the terminal or the app. |
 | **Resumable** | Every reel has one status in one database. Re-run any step, import any export, nothing is done twice. |
 | **Private** | No Instagram login, no cookies, no write actions. Your notes and database stay on your machine. |
 | **Claude-ready** | Claude can search the notes and turn any runbook into a fuller one with `develop-prompt`. |
@@ -54,21 +55,23 @@ cd reel-runbooks
 ./scripts/install.sh
 ```
 
-The script installs `uv`, `ffmpeg`, `yt-dlp` and `mlx-whisper`, then this tool, then runs `reel-runbooks doctor` to
-confirm everything is found. The first transcription downloads the Whisper model (about 500 MB, once).
+The script installs `uv`, `ffmpeg`, `yt-dlp`, `mlx-whisper` and Rust where missing, then this tool, then the app
+(built from source, a few minutes the first time), then runs `reel-runbooks doctor` to confirm everything is found. The first transcription downloads the Whisper model (about 500 MB, once).
 
-Then, in five commands:
+Then, in six commands:
 
 ```sh
-# 1. record your saved reels (no download yet)
+# 1. import your export: its reels, and its posts into the app (no download)
 reel-runbooks import path/to/saved_posts.json
 # 2. download and extract the 10 newest
 reel-runbooks fetch --count 10
 # 3. ask Claude Code to write the notes (the reel-runbooks skill drives briefs and writers)
-# 4. write notes, index and site from the database
+# 4. write the notes and index from the database
 reel-runbooks build
 # 5. find a runbook
 reel-runbooks search docker
+# 6. or browse everything in the app; Ctrl+C stops it
+reel-runbooks app
 ```
 
 New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step at a time, with a diagram.
@@ -81,9 +84,23 @@ New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step 
 | uv | installs Python and this tool | `install.sh` (Homebrew) |
 | ffmpeg | audio, frames, thumbnails | `install.sh` (Homebrew) |
 | yt-dlp | downloads public reels, no login | `install.sh` (Homebrew) |
+| Rust | builds the app | `install.sh` (Homebrew), if you have none |
 | mlx-whisper | speech to text | `install.sh` (`uv tool`) |
 | ocrmac, pyyaml | OCR and config, Python packages | `uv` (see `pyproject.toml`) |
 | Claude Code (optional) | writes the notes | [claude.com/claude-code](https://claude.com/claude-code) |
+
+## The app
+
+`reel-runbooks app` serves your library at http://127.0.0.1:8737, on this Mac only. The pictures show made-up posts.
+
+![Saved posts in folders](docs/images/app-posts.png)
+
+![Runbooks filed by area and topic](docs/images/app-runbooks.png)
+
+What it does, its keys and its settings: [app/README.md](app/README.md).
+
+**What an official Instagram download gives the app.** It has no pictures, so posts show without them, and the app cannot
+read its collections yet, so they arrive unfiled.
 
 ## How it works
 
@@ -95,7 +112,8 @@ flowchart LR
     D --> E(write notes)
     E --> F(assemble)
     F --> G(build)
-    G --> H[notes, index, site]
+    G --> H[notes, index]
+    B --> I[app]
 ```
 
 Every step reads and writes `reel-runbooks.db`. Fetch uses yt-dlp, extract uses ffmpeg, Whisper and Apple OCR, and the
@@ -106,12 +124,12 @@ notes are written by Haiku writers inside Claude Code.
 3. **Extract** transcribes the audio, reads on-screen text and keeps a thumbnail.
 4. **Brief and write** hand small briefs to Haiku writers inside Claude Code. **Assemble** fills the facts from the
    reel itself, rejects notes that break the format and stores the valid ones.
-5. **Build** writes the markdown notes, the index pages and the static site.
+5. **Build** writes the markdown notes and the index pages.
 
 ### One database, everything else is a view
 
 All state lives in one SQLite file, `reel-runbooks.db`. It holds every reel, its status, transcript, on-screen text,
-thumbnail and note. The notes folder, transcripts, index pages and site are a generated cache. Delete them, run
+thumbnail and note, and the app's posts and folders. The notes folder, transcripts and index pages are a generated cache. Delete them, run
 `reel-runbooks build`, and they come back. Back up the database, not the views.
 
 Each reel moves through one status, so every run picks up where the last one stopped. A reel is identified by its
@@ -143,9 +161,9 @@ them, backs up any existing database first and reports differences. See [Command
 
 ## Commands
 
-Install once with `uv tool install --editable .`, then run `reel-runbooks <command>`: `config`, `guard`, `budget`,
+Install once with `./scripts/install.sh`, then run `reel-runbooks <command>`: `config`, `guard`, `budget`,
 `extract`, `brief`, `assemble`, `import`, `fetch`, `fetch-export`, `finish`, `build`, `index`, `search`, `check`, `status`,
-`migrate`, `vocab`, `develop-prompt`, `site`, `doctor`, `app`. The `skills/reel-runbooks/SKILL.md` skill drives them.
+`migrate`, `vocab`, `develop-prompt`, `doctor`, `app`. The `skills/reel-runbooks/SKILL.md` skill drives them.
 
 | Command | What it does |
 | --- | --- |
@@ -185,7 +203,7 @@ Install once with `uv tool install --editable .`, then run `reel-runbooks <comma
 - `finish <shortcode>`: deprecated; `assemble` already records the reel as noted, so this only prints a pointer.
 
 - `build`: writes every view from the database: `<kb>/notes/<shortcode>-<slug>.md`, `transcripts/<shortcode>.txt`,
-  `thumbs/<shortcode>.jpg`, `INDEX.md`, `by-tool/`, `by-topic/` and `site/`. Only files whose content changed are
+  `thumbs/<shortcode>.jpg`, `INDEX.md`, `by-tool/`, `by-topic/`. Only files whose content changed are
   rewritten, and view files the database no longer explains are removed. The views are a cache: edits to them are
   overwritten and deleting them loses nothing.
 - `index`: writes only `INDEX.md`, `by-tool/` and `by-topic/` (the same code as `build`).
@@ -196,7 +214,9 @@ Install once with `uv tool install --editable .`, then run `reel-runbooks <comma
 - `check`: fails if `PRAGMA integrity_check` reports anything but `ok`, or if the KB holds anything but views and logs.
 - `vocab`: lists allowed areas and types and the topics and tags already in stored notes, for the note writer.
 - `doctor`: checks that ffmpeg, mlx_whisper and yt-dlp are installed, that Python's SQLite has FTS5 (for `search`) and that this is an Apple Silicon Mac; prints the install command for anything missing.
-- `site`: writes only `<kb>/site/index.html` and one page per note (the same code as `build`) (search, filters, runbook tabs, Develop runbook button).
+- `app`: starts the app and prints its address.
+- `import <export folder or saved_posts.json>`: records the reels and, when the app is installed, imports posts and
+  collections into it. `--reels-only` leaves the app alone.
 - `develop-prompt <shortcode>`: prints the prompt that asks Claude for a fuller runbook; no model call.
 
 </details>
@@ -216,6 +236,8 @@ first run and never rewritten afterwards. Set `TOOLS_CONFIG` to use a different 
 | `connector_path` | `~/development/instagram-mcp` | Checkout of the audited instagram-mcp connector |
 | `db_path` | `<kb_path>/reel-runbooks.db` | SQLite database holding all reel state (empty uses the default) |
 
+The app has its own file, `app.yaml`, in the same folder; see [app/README.md](app/README.md#settings).
+
 ## Security
 
 No Instagram login, no cookies, no write actions. Speech and OCR run locally. The code, its dependencies and its
@@ -226,12 +248,11 @@ Read a command before you run it: notes are written from reels, and the tool che
 ## Notes and vocabulary
 
 Each note is a runbook: an Overview, then one `### Tab:` per repo, tool, phase or action. A tab name is one or
-two words, action verb first (`### Tab: Download repo`), written without numbers; the site numbers the tabs
-("1. Download repo"). Each tab has a time
+two words, action verb first (`### Tab: Download repo`), written without numbers. Each tab has a time
 estimate, a first action, numbered steps, a check and gotchas. Areas and types come from
 `~/.config/jq-tools/reel-runbooks/taxonomy.yaml` (created with defaults, never rewritten, edit freely). Topics and
 tags are open and reused from the KB. Thumbnails are kept in the database and written to `<kb>/thumbs/<shortcode>.jpg` by `build`. Notes must not contain HTML comment markers
-(validation rejects them). On the site, bare URLs become links and every fenced block is a narrow code box with a copy icon.
+(validation rejects them).
 
 ## Feedback
 
@@ -243,7 +264,7 @@ problem privately through a [security advisory](https://github.com/josh-quinn/ig
 
 ```sh
 uv sync
-uv run pytest
+make check   # ruff, both test suites and the scans; needs `cargo install cargo-audit --locked`
 ```
 
 Tests use fixtures and fakes. They never touch your real config, notes or database, and need no network or Instagram.
