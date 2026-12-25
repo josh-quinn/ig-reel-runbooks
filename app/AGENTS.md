@@ -1,4 +1,4 @@
-# saved-organiser: rules for agents
+# app/: rules for agents, on top of the root AGENTS.md
 - Small commits, Conventional Commits, tests in the same commit, `make check` passes.
 - Change OpenSpec artifacts only through the `openspec-*` skills or the `openspec` CLI.
 - Never commit real exports, pictures, captions, comments or databases. Samples are made up.

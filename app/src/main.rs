@@ -1,7 +1,7 @@
-use saved_organiser::{Result, config::Config, db::Db, import, sample, server};
+use reel_runbooks_app::{Result, config::Config, db::Db, import, sample, server};
 use std::path::Path;
 
-const USAGE: &str = "usage: saved-organiser serve | import <export-folder> | sample <new-folder>";
+const USAGE: &str = "usage: reel-runbooks-app serve | import <export-folder> | sample <new-folder>";
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();

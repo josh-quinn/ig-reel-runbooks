@@ -326,7 +326,7 @@ impl Maker {
         let export = json!([{"timestamp": post.saved_at, "label_values": [
             {"label": "URL", "value": url}, {"label": "Username", "value": post.creator},
             {"label": "Caption", "value": post.caption}]}]);
-        let file = self.config.data_dir.join("saved-organiser.json");
+        let file = self.config.data_dir.join("reel-runbooks-app.json");
         std::fs::write(&file, export.to_string())?;
         let imported = self.tool_ok(&["import", &file.display().to_string()]);
         std::fs::remove_file(&file)?;

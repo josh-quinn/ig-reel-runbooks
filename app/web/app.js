@@ -104,7 +104,7 @@ function keepFocus(container, change) {
 async function api(path, body) {
   const options = body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(path, options).catch(() => {
-    throw new Error("The app is not running. Start it again with: saved-organiser serve");
+    throw new Error("The app is not running. Start it again with: reel-runbooks app");
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `The request failed (${response.status}).`);
@@ -345,7 +345,7 @@ function empty() {
       h("button", { className: "soft", onclick: () => makeRunbooks() }, "Make runbooks"));
   }
   if (!state.totals.total) {
-    return h("div", { className: "empty" }, icon("bookmarks"), h("p", {}, "No posts yet. In a terminal, run: saved-organiser import <export-folder>"));
+    return h("div", { className: "empty" }, icon("bookmarks"), h("p", {}, "No posts yet. In a terminal, run: reel-runbooks import <export-folder>"));
   }
   const narrowed = state.text || state.kind || state.type || state.tag || state.date;
   return h("div", { className: "empty" }, icon(narrowed ? "search" : "inbox"),
