@@ -1,0 +1,60 @@
+# saved-organiser
+
+Browse and regroup your saved posts on your own Mac.
+
+```
+cargo build --release
+./target/release/saved-organiser import ~/Downloads/instagram-export   # any export folder
+./target/release/saved-organiser serve                                # then open http://127.0.0.1:8737
+```
+
+No export yet? `saved-organiser sample /tmp/sample-export` writes made-up posts to import.
+Importing again adds new posts and keeps your own folders, names, icons and order. A collection that you renamed or moved
+here is still recognised.
+
+**Updating.** "Update" at the foot of the sidebar fetches new saves and changed collections from Instagram. It stops at the first
+saves it knows. The "..." button beside it offers a full check, which also finds posts that you swapped between collections.
+Updates only add; what you unsave stays here. The app has no login of its own: it runs a program that you name in
+`update_command`, described in [ADR 9](../docs/adr/0009-updates-through-a-program.md).
+
+**Folders.** Drag a folder onto another one to combine both in a new folder. If the target is empty or already has folders in it,
+the dragged folder moves inside instead. Drag a folder onto the "Folders" heading to take it back to the top level.
+Double-click a name to change it and an icon to pick another. The "..." button and a right-click offer the same without dragging.
+An open folder shows the posts of every folder in it.
+
+**Runbooks.** The switch at the top of the sidebar shows the runbooks that reel-runbooks made. They have folders of their own,
+filed the first time by area and topic, and moving one leaves its post where it is. Search looks through the steps as well.
+"Open full view" or a double-click shows a runbook beside its post. "Copy prompt" copies the prompt that asks for a fuller
+version; "Develop with AI" runs it on your own Claude Code and saves the answer beside the original.
+
+**Making runbooks.** "Not made yet" lists the saved videos without a runbook. Select some, or press "Make runbooks" for the
+newest. The app runs reel-runbooks to download and transcribe each video, a small Claude model writes the text, and
+reel-runbooks checks it and deletes the video. On reels of up to a minute this took half a minute each and cost about $0.002.
+You can stop at any time; the next run carries on from the last finished step. Photos and carousels have nothing to
+transcribe, so use the Runbook prompt for them.
+
+**Playing.** "Play video" and "Swipe through" on the picture of an open post load Instagram's own player. Before that press
+the app loads nothing from Instagram.
+
+**AI.** Prompts and folder suggestions run your own Claude Code (`claude`) with every tool switched off, and send it the
+post's caption, comments and creator. Nothing moves until you apply a suggestion, and posts you placed yourself are
+skipped. Every folder change can be undone, the last 20 of them, with the Undo button or Cmd+Z. Importing clears that
+list.
+
+**Keys.** `/` search, `Esc` go back, close the panel or clear the selection, Shift-click select a range. Left and right switch
+the tabs of a runbook. In the folder list: up and down
+move, left and right close and open, `F2` rename.
+
+**Settings.** `~/.config/jq-tools/saved-organiser/config.yaml`; a missing line means its default.
+
+| Key | Default | |
+|---|---|---|
+| `data_dir` | `~/development/saved-organiser-data` | pictures |
+| `database` | the database of reel-runbooks | posts, folders and runbooks; without that tool, `stash.db` in `data_dir` |
+| `port` | `8737` | |
+| `ai_command`, `ai_model` | `claude`, `sonnet` | |
+| `runbook_model` | `haiku` | writes new runbooks |
+| `runbooks_command` | `reel-runbooks` | makes the runbooks and the prompt for a fuller one |
+| `transcribe_command` | none | takes a video path as its last argument, prints the words |
+| `update_command` | none | the program behind Update |
+| `videos_dir` | none | folder with `<shortcode>.mp4` files; without both, prompts use the text only |

@@ -1,0 +1,8 @@
+# saved-organiser: rules for agents
+- Small commits, Conventional Commits, tests in the same commit, `make check` passes.
+- Change OpenSpec artifacts only through the `openspec-*` skills or the `openspec` CLI.
+- Never commit real exports, pictures, captions, comments or databases. Samples are made up.
+- Tests use temporary directories. They never touch `~/.config`, the real data directory or the network.
+- The app never contacts Instagram. It listens on 127.0.0.1 only.
+- A new dependency needs an ADR in `docs/adr/`.
+- Look and feel: `DESIGN.md`.

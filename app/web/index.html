@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stash</title>
+<link rel="stylesheet" href="/app.css">
+<a class="skip" href="#posts">Skip to the list</a>
+<header>
+  <h1><span class="logo" data-icon="bookmarks"></span>Stash</h1>
+  <label class="search" data-icon="search">
+    <input id="search" type="search" placeholder="Search posts..." aria-label="Search">
+  </label>
+  <div id="filters" role="group" aria-label="Filters" hidden></div>
+  <div id="kinds" class="kinds" role="group" aria-label="Post type">
+    <button title="Video" data-kind="video" data-icon="play_circle">Video</button>
+    <button title="Photo" data-kind="photo" data-icon="image">Photo</button>
+    <button title="Carousel" data-kind="carousel" data-icon="view_carousel">Carousel</button>
+  </div>
+  <div class="right">
+    <button id="theme" class="icon" aria-label="Appearance" title="Appearance"></button>
+    <div id="view" class="switch" role="group" aria-label="View">
+      <button data-view="grid" data-icon="grid_view" aria-label="Grid view" title="Grid view"></button>
+      <button data-view="list" data-icon="view_list" aria-label="List view" title="List view"></button>
+    </div>
+    <span id="sort"></span>
+    <button id="organise" class="primary"></button>
+    <button id="make" class="primary" data-icon="auto_awesome" hidden>Make runbooks</button>
+  </div>
+</header>
+<nav aria-label="Sections and folders">
+  <div class="sections" role="group" aria-label="Section">
+    <button data-section="posts">Posts</button>
+    <button data-section="runbooks">Runbooks</button>
+  </div>
+  <div id="groups"></div>
+  <div id="unmade"></div>
+  <div id="update"></div>
+  <div id="making"></div>
+  <div id="suggestions"></div>
+</nav>
+<main id="posts" tabindex="-1"></main>
+<aside hidden aria-label="Details" tabindex="-1"></aside>
+<div id="bar" role="group" aria-label="Selection" hidden></div>
+<p id="message" role="status"></p>
+<dialog></dialog>
+<script src="/icons.js"></script>
+<script src="/runbooks.js"></script>
+<script src="/making.js"></script>
+<script src="/updating.js"></script>
+<script src="/player.js"></script>
+<script src="/app.js"></script>
