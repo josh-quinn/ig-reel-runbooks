@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -67,16 +68,63 @@ impl Updater {
         status
     }
 
-    /// The file that has to name the program first. `None` once it does.
-    pub fn setting(&self) -> Option<String> {
-        let missing = self.config.update_command.is_empty();
-        missing.then(|| self.config.file.display().to_string())
+    /// Why there is no program to run: none is named, or a file the command names is not there.
+    pub fn unavailable(&self) -> Option<String> {
+        let file = self.config.file.display();
+        let mut words = self.config.update_command.split_whitespace();
+        let Some(program) = words.next() else {
+            return Some(format!("Set update_command in {file} first."));
+        };
+        let found = if program.contains('/') {
+            Path::new(program).exists()
+        } else {
+            std::env::var_os("PATH")
+                .is_some_and(|dirs| std::env::split_paths(&dirs).any(|d| d.join(program).is_file()))
+        };
+        let gone = (!found)
+            .then_some(program)
+            .or_else(|| words.find(|w| w.starts_with('/') && !Path::new(w).exists()))?;
+        Some(format!(
+            "{gone}, named by update_command in {file}, is not there."
+        ))
+    }
+
+    pub fn settings_file(&self) -> String {
+        self.config.file.display().to_string()
+    }
+
+    /// Imports Instagram's own `saved_posts.json`, with `saved_collections.json` when it is given. It is not recorded as an update, so the program, if one
+    /// comes later, does not take it for its last run.
+    pub fn from_file(&self, db: &mut Db, chosen: &Value) -> Result<Done> {
+        let posts = &chosen["posts"];
+        let is_post = |post: &Value| {
+            let values = post["label_values"].as_array().into_iter().flatten();
+            values.into_iter().any(|v| {
+                v["label"] == "URL"
+                    && v["value"]
+                        .as_str()
+                        .is_some_and(|url| url.starts_with("https://www.instagram.com/"))
+            })
+        };
+        if !posts.as_array().is_some_and(|all| all.iter().any(is_post)) {
+            return Err("That file holds no saved posts. Choose saved_posts.json.".into());
+        }
+        let folder = self.config.data_dir.join("chosen");
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("saved_posts.json"), posts.to_string())?;
+        if chosen["collections"].is_array() {
+            let listed = chosen["collections"].to_string();
+            std::fs::write(folder.join("saved_collections.json"), listed)?;
+        }
+        let done = import::run(db, &folder);
+        std::fs::remove_dir_all(&folder)?;
+        done
     }
 
     /// Starts an update. A full one reads everything instead of stopping at what is known.
     pub fn start(&self, full: bool) -> Result<()> {
-        if let Some(file) = self.setting() {
-            return Err(format!("Set update_command in {file} first.").into());
+        if let Some(why) = self.unavailable() {
+            return Err(why.into());
         }
         let mut state = self.state();
         if state.status.running {
@@ -339,6 +387,28 @@ echo '[{"name": "Food", "ids": ["17"], "file": "Food.json", "counts": {"17": 9}}
         std::fs::remove_file(t.dir.join("slow")).unwrap();
         t.updater.start(false).unwrap();
         assert_eq!(t.finish().added, Some((1, 1)));
+    }
+
+    #[test]
+    fn a_program_whose_file_is_gone_is_not_there() {
+        let dir = test_dir("updating-gone");
+        let script = dir.join("mine.py");
+        let with = |command: String| {
+            let mut config = Config::for_tests(&dir);
+            config.update_command = command;
+            Updater::new(Arc::new(config))
+        };
+        let gone = with(format!("/bin/sh {} me", script.display()));
+        let why = gone.start(false).unwrap_err().to_string();
+        assert!(why.contains("mine.py"), "{why}");
+        assert!(
+            with("no-such-program-anywhere".into())
+                .unavailable()
+                .is_some()
+        );
+        std::fs::write(&script, "").unwrap();
+        assert_eq!(gone.unavailable(), None);
+        assert_eq!(with("sh -c true".into()).unavailable(), None);
     }
 
     #[test]

@@ -1,6 +1,10 @@
 # Changelog
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
+### Added
+- In the app, "Update" without an update program explains Instagram's export and imports the chosen files.
+### Fixed
+- The collections of Instagram's own export are imported, with the posts that only they list.
 
 ## [1.0.0] - 2026-12-25
 The command and the app are one product, Reel Runbooks.

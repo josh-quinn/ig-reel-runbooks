@@ -39,18 +39,50 @@ function updateMenu(anchor) {
 }
 
 async function update(full) {
-  if (state.ai.update_setting) return explainUpdate(state.ai.update_setting);
+  if (state.ai.update_unavailable) return explainUpdate();
   await api("/api/update", { full }).catch(fail);
   await loadAi();
 }
 
-function explainUpdate(file) {
-  const line = "update_command: <program> <arguments>";
+// Instagram's own download needs no program. These are its menu names as Instagram's help page gives them.
+const HELP = "https://help.instagram.com/181231772500920";
+const link = (href, text) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
+
+function explainUpdate() {
+  const files = h("input", { type: "file", accept: ".json,application/json", multiple: true, ariaLabel: "Export files" });
+  const problem = h("p", { className: "error", role: "alert" });
   return modal("", (close) => [
-    dialogHead("Set up updates", "The app does not log in to Instagram. A program of yours does that, and the app runs it when you press Update.", close, "refresh"),
-    h("div", { className: "dialog-body" }, h("p", {}, "1. Open the settings file:"), h("div", { className: "code" }, h("pre", {}, h("code", {}, file))),
-      h("p", {}, "2. Name the program in this line, then restart the app:"), h("div", { className: "code" }, h("pre", {}, h("code", {}, line)))),
-    dialogFoot(h("button", { className: "soft", onclick: () => copy(file) }, "Copy file path"), h("button", { className: "primary", onclick: () => close() }, "Close"))]);
+    dialogHead("Add your saved posts", "Ask Instagram for your export, then choose its files here. The app does not log in to Instagram.", close, "refresh"),
+    h("div", { className: "dialog-body" },
+      h("ol", {},
+        h("li", {}, "Open ", link("https://accountscenter.instagram.com/", "Accounts Center"), ", then ", h("b", {}, "Your information and permissions"), "."),
+        h("li", {}, h("b", {}, "Export your information"), ", ", h("b", {}, "Create export"), ", pick your profile, ", h("b", {}, "Export to device"), "."),
+        h("li", {}, "Choose your saved posts and collections, format ", h("b", {}, "JSON"), " and date range ", h("b", {}, "All time"), "."),
+        h("li", {}, "Start the export. Instagram emails you when it is ready, which can take days. Download it soon: the link ends after 4 days."),
+        h("li", {}, "Unzip it. In ", h("code", {}, "your_instagram_activity/saved"), " choose both ", h("code", {}, "saved_posts.json"), " and ", h("code", {}, "saved_collections.json"), ".")),
+      h("p", {}, link(HELP, "Instagram's help page for the export")),
+      files, problem,
+      h("p", { className: "muted" }, `The export has no pictures. Have your own update program? Name it in update_command in ${state.ai.settings_file}.`)),
+    dialogFoot(h("button", { className: "soft", onclick: () => close() }, "Cancel"),
+      h("button", { className: "primary", onclick: () => importChosen(files.files, problem, close) }, "Import")),
+  ]);
+}
+
+async function importChosen(files, problem, close) {
+  const chosen = {};
+  try {
+    for (const file of files) {
+      const part = ["posts", "collections"].find((part) => file.name.startsWith(`saved_${part}`));
+      if (part) chosen[part] = JSON.parse(await file.text());
+    }
+    if (!chosen.posts) throw new Error("Choose saved_posts.json.");
+    const done = await api("/api/import", chosen);
+    close();
+    say(`${plural(done.read, "post")} read, ${done.new} new.`);
+    await load();
+  } catch (error) {
+    problem.textContent = error instanceof SyntaxError ? "That is not a JSON file. Ask Instagram for JSON, not HTML." : error.message;
+  }
 }
 
 async function stopUpdate() {

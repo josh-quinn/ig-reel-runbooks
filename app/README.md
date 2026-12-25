@@ -16,6 +16,9 @@ saves it knows. The "..." button beside it offers a full check, which also finds
 Updates only add; what you unsave stays here. The app has no login of its own: it runs a program that you name in
 `update_command`, described in [ADR 9](../docs/adr/0009-updates-through-a-program.md).
 
+Without that program, "Update" shows how to get [Instagram's export](https://help.instagram.com/181231772500920) (format JSON, date
+range All time) and takes its `saved_posts.json` and `saved_collections.json`. The export has no pictures.
+
 **Folders.** Drag a folder onto another one to combine both in a new folder. If the target is empty or already has folders in it,
 the dragged folder moves inside instead. Drag a folder onto the "Folders" heading to take it back to the top level.
 Double-click a name to change it and an icon to pick another. The "..." button and a right-click offer the same without dragging.

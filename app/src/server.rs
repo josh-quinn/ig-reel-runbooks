@@ -123,6 +123,15 @@ pub fn serve(config: Config) -> Result<()> {
     answer_all(&server, &mut db, &worker, port)
 }
 
+/// The longest body read. An export of many thousand posts is tens of megabytes.
+fn most_bytes(url: &str) -> u64 {
+    if url == "/api/import" {
+        100_000_000
+    } else {
+        1_000_000
+    }
+}
+
 fn answer_all(server: &tiny_http::Server, db: &mut Db, worker: &Worker, port: u16) -> Result<()> {
     for mut request in server.incoming_requests() {
         let header = |name: &'static str| {
@@ -134,7 +143,8 @@ fn answer_all(server: &tiny_http::Server, db: &mut Db, worker: &Worker, port: u1
         };
         let (host, origin) = (header("Host").unwrap_or_default(), header("Origin"));
         let mut body = String::new();
-        let limited = std::io::Read::take(request.as_reader(), 1_000_000);
+        let most = most_bytes(request.url());
+        let limited = std::io::Read::take(request.as_reader(), most);
         if std::io::Read::read_to_string(&mut { limited }, &mut body).is_err() {
             continue;
         }
@@ -307,7 +317,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             let presets: Vec<&str> = PRESETS.iter().map(|(name, _)| *name).collect();
             ok(
                 json!({"status": worker.status(), "making": worker.maker.status(),
-                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_setting": worker.updater.setting(), "proposals": db.proposals()?,
+                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "proposals": db.proposals()?,
                        "presets": presets}),
             )
         }
@@ -369,6 +379,12 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             let post = post.trim_end_matches("/develop").parse()?;
             worker.add(Job::Develop { post })?;
             ok(json!({}))
+        }
+        ("POST", "/api/import") => {
+            let chosen = serde_json::from_str(request.body)
+                .map_err(|_| "That is not a JSON file. Choose saved_posts.json.")?;
+            let done = worker.updater.from_file(db, &chosen)?;
+            ok(json!({"read": done.read, "new": done.new}))
         }
         ("POST", "/api/update") => {
             let Update { full } = serde_json::from_str(request.body)?;
@@ -533,12 +549,44 @@ mod tests {
             serde_json::from_str(&send("GET", "/api/ai", None, "").1).unwrap();
         assert_eq!(ai["updating"]["running"], false);
         assert!(
-            ai["update_setting"]
+            ai["update_unavailable"]
                 .as_str()
                 .unwrap()
-                .ends_with("config.yaml")
+                .contains("update_command")
         );
         assert_eq!(ai["updated"], json!({"any": null, "full": null}));
+    }
+
+    #[test]
+    fn imports_the_posts_of_a_chosen_file_once() {
+        let dir = test_dir("server-import");
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        let worker = Worker::start(Config::for_tests(&dir)).unwrap();
+        let mut send = |origin, body: &str| {
+            let got = handle(
+                &mut db,
+                &worker,
+                8737,
+                &request("POST", "/api/import", origin, body),
+            );
+            (got.status, String::from_utf8(got.body).unwrap())
+        };
+        let own = Some("http://127.0.0.1:8737");
+        let file = r#"{"posts":[{"timestamp":100,"label_values":[{"label":"URL","value":"https://www.instagram.com/p/AAA/"}]}],"collections":[{"label_values":[{"label":"Name","value":"Art"},{"title":"Media","dict":[{"dict":[{"label":"URL","value":"https://www.instagram.com/p/AAA/"}]}]}]}]}"#;
+        assert_eq!(send(None, file).0, 403);
+        assert_eq!(send(own, file), (200, r#"{"new":1,"read":1}"#.to_string()));
+        assert_eq!(send(own, file), (200, r#"{"new":0,"read":1}"#.to_string()));
+        for wrong in [
+            r#"{"saved_saved_collections":[]}"#,
+            r#"[{"label_values":[]}]"#,
+        ] {
+            let (status, why) = send(own, wrong);
+            assert_eq!(status, 400, "{wrong}");
+            assert!(why.contains("saved_posts.json"), "{why}");
+        }
+        assert_eq!(db.groups(Section::Posts).unwrap().len(), 1);
+        assert_eq!(db.posts(&Filter::default()).unwrap().len(), 1);
+        assert!(most_bytes("/api/import") > 50_000_000 && most_bytes("/api/groups") == 1_000_000);
     }
 
     #[test]
