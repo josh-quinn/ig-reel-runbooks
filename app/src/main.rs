@@ -13,6 +13,12 @@ fn main() -> Result<()> {
             let mut db = Db::open(&config.database, &config.data_dir)?;
             let done = import::run(&mut db, Path::new(dir))?;
             println!("{} posts read, {} new", done.read, done.new);
+            if done.skipped > 0 {
+                println!(
+                    "{} entries in collections have no link to a post; skipped",
+                    done.skipped
+                );
+            }
             Ok(())
         }
         ["serve"] => {

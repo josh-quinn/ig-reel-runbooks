@@ -1,7 +1,7 @@
 //! The only module that knows the export folder's layout.
 
 use crate::{Result, db::Db};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,6 +12,8 @@ pub struct Done {
     pub new: usize,
     /// Posts put into a folder.
     pub placed: usize,
+    /// Entries of a collection without a link to a post.
+    pub skipped: usize,
 }
 
 struct Entry {
@@ -66,17 +68,13 @@ fn bring_in(
         read: 0,
         new: 0,
         placed: 0,
+        skipped: 0,
     };
     let pictures = db.pictures.clone();
     let tx = db.conn.transaction()?;
     let mut ids = HashMap::new();
-    for post in posts {
-        let Some(entry) = entry(post, &metadata) else {
-            continue;
-        };
-        done.read += 1;
-        let (id, new) = upsert(&tx, &entry)?;
-        done.new += usize::from(new);
+    let take = |entry: &Entry| -> Result<(i64, bool)> {
+        let (id, new) = upsert(&tx, entry)?;
         let picture = format!("{}.jpg", entry.shortcode);
         let source = dir.join("media").join(&picture);
         if source.is_file() {
@@ -86,6 +84,39 @@ fn bring_in(
         if let Some(row) = comments.get(&entry.shortcode) {
             replace_comments(&tx, id, row)?;
         }
+        Ok((id, new))
+    };
+    for post in posts {
+        let Some(entry) = entry(post, &metadata) else {
+            continue;
+        };
+        let (id, new) = take(&entry)?;
+        done.read += 1;
+        done.new += usize::from(new);
+        ids.insert(entry.shortcode, id);
+    }
+    // Instagram leaves some posts out of the saved list although a collection still holds them.
+    for post in collections.iter().flat_map(|c| &c.posts) {
+        let Some(mut entry) = entry(post, &metadata) else {
+            done.skipped += 1;
+            continue;
+        };
+        if ids.contains_key(&entry.shortcode) {
+            continue;
+        }
+        let sql = "SELECT id FROM posts WHERE shortcode = ?";
+        let held = tx
+            .query_row(sql, [&entry.shortcode], |r| r.get(0))
+            .optional()?;
+        let id = match held {
+            Some(id) => id,
+            None => {
+                entry.saved_exact = false;
+                done.read += 1;
+                done.new += 1;
+                take(&entry)?.0
+            }
+        };
         ids.insert(entry.shortcode, id);
     }
     let (seen, placed) = place(&tx, &collections, &ids)?;
@@ -127,6 +158,8 @@ struct Collection {
     ids: Vec<String>,
     file: String,
     shortcodes: Vec<String>,
+    /// The entries of its file, as Instagram wrote them.
+    posts: Vec<Value>,
 }
 
 /// `collections.json` lists the collections with their ids and files. Without it each file in `folders` is one, named
@@ -143,6 +176,7 @@ fn read_collections(dir: &Path) -> Result<Vec<Collection>> {
                 ids: ids.filter_map(|i| i.as_str()).map(String::from).collect(),
                 file: text("file"),
                 shortcodes: Vec::new(),
+                posts: Vec::new(),
             });
         }
     } else if folders.is_dir() {
@@ -157,6 +191,7 @@ fn read_collections(dir: &Path) -> Result<Vec<Collection>> {
                     ids: Vec::new(),
                     file: part(path.file_name()),
                     shortcodes: Vec::new(),
+                    posts: Vec::new(),
                 });
             }
         }
@@ -168,13 +203,12 @@ fn read_collections(dir: &Path) -> Result<Vec<Collection>> {
         let name = Path::new(&collection.file)
             .file_name()
             .ok_or("collections.json names no file")?;
-        for post in read_json(&folders.join(name))?
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            collection.shortcodes.extend(shortcode(label(post, "URL")));
-        }
+        collection.posts = match read_json(&folders.join(name))? {
+            Value::Array(posts) => posts,
+            _ => Vec::new(),
+        };
+        let urls = collection.posts.iter().map(|post| label(post, "URL"));
+        collection.shortcodes = urls.filter_map(shortcode).collect();
     }
     Ok(found)
 }
@@ -683,6 +717,31 @@ mod tests {
         db.conn
             .query_row(sql, [code], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
+    }
+
+    #[test]
+    fn takes_posts_that_only_a_collection_lists() {
+        let (mut db, export) = library("listed-only");
+        let dir = news(
+            &export,
+            &[("AAA", 100, true)],
+            &[("1", "Odd", 2, &["AAA", "BBB"])],
+        );
+        let file = dir.join("folders/Odd.json");
+        let mut inside: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        inside.push(json!({"timestamp": 1, "label_values": []}));
+        std::fs::write(&file, Value::from(inside).to_string()).unwrap();
+
+        let done = run(&mut db, &dir).unwrap();
+        assert_eq!(
+            (done.read, done.new, done.placed, done.skipped),
+            (2, 2, 2, 1)
+        );
+        assert_eq!(saved(&db, "AAA"), (100, true));
+        assert_eq!(saved(&db, "BBB"), (1, false));
+        let done = run(&mut db, &dir).unwrap();
+        assert_eq!((done.new, done.placed), (0, 0));
     }
 
     #[test]
