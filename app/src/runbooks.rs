@@ -339,7 +339,7 @@ pub(crate) mod tests {
     fn library(name: &str) -> Db {
         let dir = test_dir(name);
         sample::write(&dir.join("export")).unwrap();
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         import::run(&mut db, &dir.join("export")).unwrap();
         tables(&db);
         let posts = db.posts(&Filter::default()).unwrap();
@@ -514,7 +514,7 @@ pub(crate) mod tests {
     #[test]
     fn a_library_without_the_other_tool_has_no_runbooks() {
         let dir = test_dir("rb-none");
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         assert_eq!(db.file_runbooks().unwrap(), 0);
         assert!(db.runbooks("x", None).unwrap().is_empty());
         assert_eq!(db.runbook_totals().unwrap(), (0, 0));

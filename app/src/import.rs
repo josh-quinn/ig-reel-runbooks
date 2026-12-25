@@ -384,7 +384,7 @@ mod tests {
         let dir = test_dir(name);
         sample::write(&dir.join("export")).unwrap();
         (
-            Db::open(&dir.join("data/stash.db"), &dir.join("data")).unwrap(),
+            Db::open(&dir.join("data/app.db"), &dir.join("data")).unwrap(),
             dir.join("export"),
         )
     }

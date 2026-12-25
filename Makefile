@@ -6,7 +6,7 @@ lint:  ## ruff, as in CI
 test:  ## run the test suite
 	uv run pytest -q
 app:  ## format, lint and test the app
-	cd app && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+	cd app && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked
 
 security:  ## what the CI security job runs; needs cargo-audit (cargo install cargo-audit --locked)
 	uv export --no-hashes --no-emit-project -q > /tmp/reel-runbooks-requirements.txt
@@ -14,4 +14,4 @@ security:  ## what the CI security job runs; needs cargo-audit (cargo install ca
 	uvx bandit -r src -q -ll
 	cd app && cargo audit
 	gitleaks git . --no-banner --redact
-check: lint test app security  ## everything CI runs
+check: lint app test security  ## everything CI runs

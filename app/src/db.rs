@@ -1173,7 +1173,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
     /// Three posts and the folders Code (1), Food (2) and Music (3), with post 1 in Code and Food and post 2 in Food.
     fn folders(name: &str) -> Db {
         let data = test_dir(name);
-        let mut db = Db::open(&data.join("stash.db"), &data).unwrap();
+        let mut db = Db::open(&data.join("app.db"), &data).unwrap();
         for id in 1..=3 {
             let sql =
                 "INSERT INTO posts VALUES (?1, 'P' || ?1, 'u', 'video', 'x', '', '', ?1, 1, 0, 0)";
@@ -1326,7 +1326,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
     #[test]
     fn upgrades_a_database_of_version_1_after_a_backup() {
         let dir = test_dir("db-upgrade");
-        let file = dir.join("stash.db");
+        let file = dir.join("app.db");
         let mut db = Db::open(&file, &dir).unwrap();
         let food = db.create_group("Food", None, Section::Posts).unwrap();
         db.conn
@@ -1360,7 +1360,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
     #[test]
     fn upgrades_a_database_of_version_2_and_keeps_its_undo_steps() {
         let dir = test_dir("db-upgrade-2");
-        let file = dir.join("stash.db");
+        let file = dir.join("app.db");
         let mut db = Db::open(&file, &dir).unwrap();
         let food = db.create_group("Food", None, Section::Posts).unwrap();
         db.rename_group(food, "Meals").unwrap();

@@ -215,7 +215,7 @@ echo '[{"name": "Food", "ids": ["17"], "file": "Food.json", "counts": {"17": 9}}
         let fake = dir.join("fake");
         std::fs::write(&fake, FAKE.replace("@DIR@", &dir.display().to_string())).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         import::run(&mut db, &dir.join("export")).unwrap();
         let config = Config {
             update_command: format!("{} me", fake.display()),

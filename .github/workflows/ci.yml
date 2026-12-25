@@ -16,9 +16,9 @@ jobs:
       - run: uv sync --locked
       - name: Lint (warnings fail the build)
         run: uvx ruff@0.17.8 check src tests
-      - run: uv run pytest -q
       - name: App format, lint and tests
         run: make app
+      - run: uv run pytest -q
   security:
     runs-on: macos-latest
     steps:

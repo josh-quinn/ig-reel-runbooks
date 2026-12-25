@@ -463,7 +463,7 @@ mod tests {
     /// Plays both reel-runbooks and Claude, on the test's own database.
     const FAKE: &str = r##"#!/bin/sh
 D=@DIR@
-db() { sqlite3 -cmd '.timeout 5000' $D/stash.db "$1"; }
+db() { sqlite3 -cmd '.timeout 5000' $D/app.db "$1"; }
 if [ "$1" = -p ]; then
   cat >> $D/asked; printf '\n%s\n' "$*" >> $D/args
   tail -n 2 $D/asked | grep -q '"problems"' && [ -f $D/corrects ] && { cat $D/corrects; exit; }
@@ -509,7 +509,7 @@ esac
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(dir.join("answer"), GOOD).unwrap();
         std::fs::write(dir.join("doctor"), "ok ffmpeg\n").unwrap();
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         import::run(&mut db, &dir.join("export")).unwrap();
         runbooks::tests::tables(&db);
         let config = Config {
@@ -758,7 +758,7 @@ esac
     fn without_the_other_tool_every_video_waits() {
         let dir = test_dir("make-none");
         sample::write(&dir.join("export")).unwrap();
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         import::run(&mut db, &dir.join("export")).unwrap();
         let waiting = db.unmade(Unmade::Waiting, "").unwrap();
         assert!(!waiting.is_empty() && waiting.iter().all(|p| p.kind == "video"));

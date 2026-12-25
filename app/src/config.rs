@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 const DEFAULT: &str = "\
 # Pictures.
-data_dir: ~/development/saved-organiser-data
-# Posts, folders and runbooks. Empty means the database of reel-runbooks, or stash.db in data_dir without that tool.
+data_dir: ~/development/reel-runbooks-data
+# Posts, folders and runbooks. Empty means the database of the reel-runbooks command (config.yaml beside this file).
 database:
 port: 8737
 # Claude Code, used for prompts and suggestions. It runs with no tools.
@@ -48,9 +48,9 @@ impl Config {
 
     /// Reads the config file, creating it on first run. It is never rewritten.
     pub fn load(root: &Path) -> Result<Config> {
-        let file = root.join("saved-organiser/config.yaml");
+        let file = root.join("reel-runbooks/app.yaml");
         if !file.exists() {
-            std::fs::create_dir_all(root.join("saved-organiser"))?;
+            std::fs::create_dir_all(root.join("reel-runbooks"))?;
             std::fs::write(&file, DEFAULT)?;
         }
         let text = std::fs::read_to_string(&file)?;
@@ -63,7 +63,7 @@ impl Config {
         let data_dir = path(value("data_dir"))?;
         let database = match value("database") {
             own if !own.is_empty() => path(own)?,
-            _ => reel_runbooks(root)?.unwrap_or_else(|| data_dir.join("stash.db")),
+            _ => tool_database(root)?,
         };
         Ok(Config {
             data_dir,
@@ -92,17 +92,16 @@ fn setting(text: &str, key: &str) -> Option<String> {
         .map(|(_, v)| v.trim().trim_matches('"').to_string())
 }
 
-/// The database that reel-runbooks is set to use, when that tool has a config file.
-fn reel_runbooks(root: &Path) -> Result<Option<PathBuf>> {
-    let Ok(text) = std::fs::read_to_string(root.join("reel-runbooks/config.yaml")) else {
-        return Ok(None);
-    };
+/// The database that reel-runbooks uses: from its config file, else its default, so both open one file
+/// whichever of them starts first.
+fn tool_database(root: &Path) -> Result<PathBuf> {
+    let text = std::fs::read_to_string(root.join("reel-runbooks/config.yaml")).unwrap_or_default();
     let value = |key| setting(&text, key).filter(|v| !v.is_empty());
-    Ok(Some(match value("db_path") {
+    Ok(match value("db_path") {
         Some(file) => path(file)?,
         None => path(value("kb_path").unwrap_or_else(|| "~/development/reel-kb".into()))?
             .join("reel-runbooks.db"),
-    }))
+    })
 }
 
 pub(crate) fn path(text: String) -> Result<PathBuf> {
@@ -122,7 +121,7 @@ impl Config {
     pub(crate) fn for_tests(dir: &Path) -> Config {
         Config {
             data_dir: dir.into(),
-            database: dir.join("stash.db"),
+            database: dir.join("app.db"),
             port: 0,
             ai_command: "/nonexistent/ai".into(),
             ai_model: String::new(),
@@ -144,17 +143,13 @@ mod tests {
     fn creates_once_and_keeps_edits() {
         let root = crate::test_dir("config");
         assert_eq!(Config::load(&root).unwrap().port, 8737);
-        let file = root.join("saved-organiser/config.yaml");
+        let file = root.join("reel-runbooks/app.yaml");
         std::fs::write(&file, "port: 9000\n").unwrap();
         let config = Config::load(&root).unwrap();
         assert_eq!(config.port, 9000);
         assert_eq!(config.ai_command, "claude");
         assert_eq!(config.videos_dir, None);
-        assert!(
-            config
-                .data_dir
-                .ends_with("development/saved-organiser-data")
-        );
+        assert!(config.data_dir.ends_with("development/reel-runbooks-data"));
         assert_eq!(std::fs::read_to_string(file).unwrap(), "port: 9000\n");
     }
 
@@ -162,15 +157,14 @@ mod tests {
     fn follows_the_database_of_reel_runbooks() {
         let root = crate::test_dir("config-database");
         let database = || Config::load(&root).unwrap().database;
-        assert!(database().ends_with("saved-organiser-data/stash.db"));
-        std::fs::create_dir_all(root.join("reel-runbooks")).unwrap();
+        assert!(database().ends_with("development/reel-kb/reel-runbooks.db"));
         let other = root.join("reel-runbooks/config.yaml");
         std::fs::write(&other, "# notes\nkb_path: /tmp/kb\ndb_path: \"\"\n").unwrap();
         assert_eq!(database(), Path::new("/tmp/kb/reel-runbooks.db"));
         std::fs::write(&other, "kb_path: /tmp/kb\ndb_path: /tmp/state.db\n").unwrap();
         assert_eq!(database(), Path::new("/tmp/state.db"));
         std::fs::write(
-            root.join("saved-organiser/config.yaml"),
+            root.join("reel-runbooks/app.yaml"),
             "database: /tmp/own.db\n",
         )
         .unwrap();

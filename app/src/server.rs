@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn refuses_other_sites_and_changes_nothing() {
         let dir = test_dir("server-origin");
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         let worker = worker(&dir);
         let body = r#"{"action":"create","name":"X"}"#;
         for origin in [Some("https://evil.example"), Some("null"), None] {
@@ -495,7 +495,7 @@ mod tests {
     fn serves_search_pictures_and_comments() {
         let dir = test_dir("server-api");
         sample::write(&dir.join("export")).unwrap();
-        let mut db = Db::open(&dir.join("data/stash.db"), &dir.join("data")).unwrap();
+        let mut db = Db::open(&dir.join("data/app.db"), &dir.join("data")).unwrap();
         let worker = worker(&dir.join("data"));
         import::run(&mut db, &dir.join("export")).unwrap();
         let mut get = |url| handle(&mut db, &worker, 8737, &request("GET", url, None, ""));
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn an_update_that_is_not_set_up_says_so() {
         let dir = test_dir("server-update");
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         let worker = worker(&dir);
         let own = Some("http://127.0.0.1:8737");
         let mut send = |method, url, origin, body| {
@@ -545,7 +545,7 @@ mod tests {
     fn serves_runbooks_apart_from_posts() {
         let dir = test_dir("server-runbooks");
         sample::write(&dir.join("export")).unwrap();
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         import::run(&mut db, &dir.join("export")).unwrap();
         let worker = worker(&dir);
         let post = db.posts(&Filter::default()).unwrap().remove(0);
@@ -602,7 +602,7 @@ mod tests {
     fn lists_what_is_not_made_and_makes_only_videos() {
         let dir = test_dir("server-make");
         sample::write(&dir.join("export")).unwrap();
-        let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
         import::run(&mut db, &dir.join("export")).unwrap();
         runbooks::tests::tables(&db);
         let worker = worker(&dir);
@@ -651,7 +651,7 @@ mod tests {
         let server = tiny_http::Server::http(("127.0.0.1", 0)).unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         std::thread::spawn(move || {
-            let mut db = Db::open(&dir.join("stash.db"), &dir).unwrap();
+            let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
             answer_all(&server, &mut db, &worker(&dir), port).unwrap();
         });
         let mut streams: Vec<_> = (0..12)
