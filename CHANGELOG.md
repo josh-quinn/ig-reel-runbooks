@@ -1,21 +1,18 @@
 # Changelog
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
-### Added
-- In the app, "Update" without an update program explains Instagram's export and imports the chosen files.
-### Changed
-- The app opens in the bordered style unless you chose plain under Appearance.
-### Fixed
-- The collections of Instagram's own export are imported, with the posts that only they list.
 
-## [1.0.0] - 2026-12-25
+## [1.0.0] - 2026-12-26
 The command and the app are one product, Reel Runbooks.
 ### Added
 - The app, in `app/`: saved posts and runbooks in folders, with search, prompts and updates. `reel-runbooks app` starts it.
 - `import` also brings posts and collections into the app, and takes a folder or `saved_posts.json`.
+- In the app, "Update" without an update program explains Instagram's export and imports the chosen files.
+- Light and dark, and a bordered (default) or plain style, under Appearance.
 - `--version` on both programs.
 ### Fixed
 - Posts that only a collection lists are imported instead of being skipped without a word.
+- The collections of Instagram's own export are imported, with the posts that only they list.
 - The app's SQLite is upgraded for RUSTSEC-2026-0459.
 ### Removed (breaking)
 - The generated site: the `site` command and `<kb>/site/`. Use `reel-runbooks app`, then delete `<kb>/site/`.
