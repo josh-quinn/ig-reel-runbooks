@@ -1,0 +1,1395 @@
+use crate::Result;
+use rusqlite::{
+    Connection, MAIN_DB, OptionalExtension, Transaction, TransactionBehavior, params,
+    params_from_iter,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
+const VERSION: i64 = 3;
+
+const SCHEMA: &str = "
+CREATE TABLE app_schema (version INTEGER NOT NULL);
+CREATE TABLE posts (
+  id INTEGER PRIMARY KEY, shortcode TEXT NOT NULL UNIQUE, url TEXT NOT NULL, kind TEXT NOT NULL,
+  creator TEXT NOT NULL, caption TEXT NOT NULL, hashtags TEXT NOT NULL, saved_at INTEGER NOT NULL,
+  saved_exact INTEGER NOT NULL, duration REAL NOT NULL, has_picture INTEGER NOT NULL DEFAULT 0);
+CREATE VIRTUAL TABLE posts_fts USING fts5(caption, creator, hashtags);
+-- Folders. Without an icon the page picks one from the name.
+CREATE TABLE groups (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent_id INTEGER REFERENCES groups DEFERRABLE INITIALLY DEFERRED,
+  icon TEXT, section TEXT NOT NULL DEFAULT 'posts');
+CREATE UNIQUE INDEX groups_name ON groups (section, coalesce(parent_id, 0), name);
+CREATE TABLE membership (
+  post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
+  group_id INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+  placed_by TEXT NOT NULL, PRIMARY KEY (post_id, group_id));
+-- Which group an imported folder feeds, or the area or topic of a runbook. NULL once the owner deletes that group.
+CREATE TABLE folders (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, source_id TEXT, group_id INTEGER REFERENCES groups ON DELETE SET NULL,
+  section TEXT NOT NULL DEFAULT 'posts');
+-- Folder placements already applied, so a later import never repeats one the owner undid.
+-- No foreign key on the folder: undo rewrites folders.
+CREATE TABLE imported (post_id INTEGER NOT NULL, folder_id INTEGER NOT NULL, PRIMARY KEY (post_id, folder_id));
+CREATE TABLE comments (
+  post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
+  username TEXT NOT NULL, text TEXT NOT NULL, likes INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX comments_post ON comments (post_id);
+CREATE TABLE results (
+  id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE, label TEXT NOT NULL,
+  prompt TEXT NOT NULL, text TEXT NOT NULL, transcript INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()));
+-- AI suggestions waiting for the owner. Without a post it is a merge. No foreign key on the group: undo rewrites groups.
+CREATE TABLE proposals (
+  id INTEGER PRIMARY KEY, post_id INTEGER REFERENCES posts ON DELETE CASCADE, from_group INTEGER, into_group TEXT NOT NULL,
+  UNIQUE (post_id));
+CREATE TABLE undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL);
+";
+
+/// New in version 3. Only finished updates are recorded. The counts are Instagram's own at the last of them, which include
+/// posts that no longer exist, so they cannot be compared with the posts here.
+const UPDATES: &str = "
+CREATE TABLE updates (
+  id INTEGER PRIMARY KEY, full INTEGER NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL,
+  new_posts INTEGER NOT NULL, placed INTEGER NOT NULL);
+CREATE TABLE collection_counts (source_id TEXT PRIMARY KEY, count INTEGER NOT NULL);
+";
+
+/// How each table of the app's former own database, attached as `old`, is copied. Undo history stays behind.
+const MOVE: [(&str, &str); 9] = [
+    ("posts", "SELECT * FROM old.posts"),
+    (
+        "posts_fts (rowid, caption, creator, hashtags)",
+        "SELECT rowid, caption, creator, hashtags FROM old.posts_fts",
+    ),
+    ("groups (id, name)", "SELECT id, name FROM old.groups"),
+    ("membership", "SELECT * FROM old.membership"),
+    (
+        "folders (name, group_id)",
+        "SELECT name, group_id FROM old.folders",
+    ),
+    (
+        "imported",
+        "SELECT i.post_id, f.id FROM old.imported i JOIN main.folders f ON f.name = i.folder",
+    ),
+    ("comments", "SELECT * FROM old.comments"),
+    ("results", "SELECT * FROM old.results"),
+    ("proposals", "SELECT * FROM old.proposals"),
+];
+
+/// Posts and runbooks have folders of their own.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Section {
+    #[default]
+    Posts,
+    Runbooks,
+}
+
+impl Section {
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Posts => "posts",
+            Section::Runbooks => "runbooks",
+        }
+    }
+}
+
+/// For a post `p`: it is in the folder with the given id or in one inside that.
+pub const INSIDE: &str = "p.id IN (WITH RECURSIVE inside (id) AS (
+    SELECT CAST(? AS INTEGER) UNION SELECT g.id FROM inside JOIN groups g ON g.parent_id = inside.id)
+  SELECT post_id FROM membership WHERE group_id IN inside)";
+
+/// The folders of a post `p`. Ends open: the section in quotes and a bracket come after it.
+pub const GROUPS_OF: &str =
+    "(SELECT group_concat(m.group_id) FROM membership m JOIN groups g ON g.id = m.group_id
+    WHERE m.post_id = p.id AND g.section =";
+
+const IN_POST_FOLDERS: &str = "SELECT m.post_id FROM membership m JOIN groups g ON g.id = m.group_id WHERE g.section = 'posts'";
+
+pub fn parse_ids(list: Option<String>) -> Vec<i64> {
+    let list = list.unwrap_or_default();
+    list.split(',').filter_map(|g| g.parse().ok()).collect()
+}
+
+/// Every word must match the start of a word. Quoted, so that nothing in it is search syntax.
+pub fn match_words(text: &str) -> String {
+    let words = text.split_whitespace();
+    let quoted: Vec<String> = words
+        .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
+        .collect();
+    quoted.join(" ")
+}
+
+pub struct Db {
+    pub conn: Connection,
+    pub pictures: PathBuf,
+}
+
+#[derive(Serialize)]
+pub struct Post {
+    pub id: i64,
+    pub shortcode: String,
+    pub url: String,
+    pub kind: String,
+    pub creator: String,
+    pub caption: String,
+    pub hashtags: String,
+    pub saved_at: i64,
+    pub saved_exact: bool,
+    pub duration: f64,
+    pub has_picture: bool,
+    pub groups: Vec<i64>,
+}
+
+#[derive(Serialize)]
+pub struct Comment {
+    pub username: String,
+    pub text: String,
+    pub likes: i64,
+    pub created_at: i64,
+}
+
+#[derive(Serialize)]
+pub struct Group {
+    pub id: i64,
+    pub name: String,
+    /// The names from the top level down, such as `Making / Food`.
+    pub path: String,
+    pub parent: Option<i64>,
+    pub icon: Option<String>,
+    /// Posts in the folder and in every folder inside it, each counted once.
+    pub count: i64,
+}
+
+#[derive(Serialize)]
+pub struct Saved {
+    pub id: i64,
+    pub label: String,
+    pub prompt: String,
+    pub text: String,
+    pub transcript: bool,
+    pub created_at: i64,
+}
+
+pub enum Suggestion<'a> {
+    Merge {
+        from: i64,
+        into: &'a str,
+    },
+    /// Without `from` the post stays where it is and joins the group as well.
+    Place {
+        post: i64,
+        from: Option<i64>,
+        into: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+pub struct Proposal {
+    pub id: i64,
+    pub post: Option<i64>,
+    pub creator: String,
+    pub caption: String,
+    pub change: String,
+}
+
+/// Everything a grouping edit can change, as it was before the edit.
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    groups: Vec<GroupRow>,
+    folders: Vec<FolderRow>,
+    membership: Vec<(i64, i64, String)>,
+    /// The AI suggestions that the edit used up, so that undo offers them again.
+    used: Vec<Waiting>,
+}
+
+/// id, name, parent, icon, section
+type GroupRow = (i64, String, Option<i64>, Option<String>, String);
+/// id, name, source id, group, section
+type FolderRow = (i64, String, Option<String>, Option<i64>, String);
+type Waiting = (i64, Option<i64>, Option<i64>, String);
+
+fn waiting(conn: &Connection) -> Result<Vec<Waiting>> {
+    rows(
+        conn,
+        "SELECT id, post_id, from_group, into_group FROM proposals",
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
+}
+
+const UNDO_STEPS: i64 = 20;
+
+#[derive(Default)]
+pub struct Filter<'a> {
+    pub text: &'a str,
+    /// `None` is every post, `Some(None)` is Unsorted.
+    pub group: Option<Option<i64>>,
+    pub kind: &'a str,
+    pub id: Option<i64>,
+    /// A further condition in SQL. Only for text of this program.
+    pub also: &'static str,
+}
+
+impl Db {
+    /// `database` is shared with reel-runbooks. Pictures stay in `data_dir`.
+    pub fn open(database: &Path, data_dir: &Path) -> Result<Db> {
+        let pictures = data_dir.join("pictures");
+        std::fs::create_dir_all(&pictures)?;
+        if let Some(parent) = database.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let shared = database.exists();
+        let mut conn = Connection::open(database)?;
+        // The page, the AI worker and reel-runbooks each have a connection. Taking the write lock at the start of a
+        // change makes them wait for each other instead of failing half way.
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        match version(&conn)? {
+            Some(VERSION) => {}
+            Some(1..VERSION) => {
+                back_up(&conn, database)?;
+                upgrade(&mut conn)?;
+            }
+            Some(newer) => {
+                return Err(
+                    format!("The database is from a newer version of this app ({newer}).").into(),
+                );
+            }
+            None => {
+                let old = Some(data_dir.join("library.db")).filter(|old| old.exists());
+                if shared && old.is_some() {
+                    back_up(&conn, database)?;
+                }
+                create(&mut conn, old.as_deref())?;
+            }
+        }
+        Ok(Db { conn, pictures })
+    }
+
+    /// Newest save first. Every word of the search text must match the start of a word.
+    pub fn posts(&self, filter: &Filter) -> Result<Vec<Post>> {
+        let unsorted = format!("id NOT IN ({IN_POST_FOLDERS})");
+        let mut wheres = Vec::new();
+        let mut args: Vec<String> = Vec::new();
+        let words = match_words(filter.text);
+        if !words.is_empty() {
+            wheres.push("id IN (SELECT rowid FROM posts_fts WHERE posts_fts MATCH ?)");
+            args.push(words);
+        }
+        if !filter.kind.is_empty() {
+            wheres.push("kind = ?");
+            args.push(filter.kind.to_string());
+        }
+        match filter.group {
+            Some(Some(group)) => {
+                wheres.push(INSIDE);
+                args.push(group.to_string());
+            }
+            Some(None) => wheres.push(&unsorted),
+            None => {}
+        }
+        if let Some(id) = filter.id {
+            wheres.push("id = CAST(? AS INTEGER)");
+            args.push(id.to_string());
+        }
+        if !filter.also.is_empty() {
+            wheres.push(filter.also);
+        }
+        let wheres = if wheres.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", wheres.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT id, shortcode, url, kind, creator, caption, hashtags, saved_at, saved_exact, duration, has_picture,
+             {GROUPS_OF} 'posts')
+             FROM posts p {wheres} ORDER BY saved_at DESC, id"
+        );
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(args), |r| {
+            Ok(Post {
+                id: r.get(0)?,
+                shortcode: r.get(1)?,
+                url: r.get(2)?,
+                kind: r.get(3)?,
+                creator: r.get(4)?,
+                caption: r.get(5)?,
+                hashtags: r.get(6)?,
+                saved_at: r.get(7)?,
+                saved_exact: r.get(8)?,
+                duration: r.get(9)?,
+                has_picture: r.get(10)?,
+                groups: parse_ids(r.get(11)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn comments(&self, post: i64) -> Result<Vec<Comment>> {
+        let mut statement = self.conn.prepare(
+            "SELECT username, text, likes, created_at FROM comments WHERE post_id = ? ORDER BY likes DESC, created_at",
+        )?;
+        let rows = statement.query_map([post], |r| {
+            Ok(Comment {
+                username: r.get(0)?,
+                text: r.get(1)?,
+                likes: r.get(2)?,
+                created_at: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// In tree order: every folder comes right after the one that holds it.
+    pub fn groups(&self, section: Section) -> Result<Vec<Group>> {
+        let mut paths = paths(&self.conn, section)?;
+        let mut statement = self.conn.prepare(
+            "WITH RECURSIVE inside (top, id) AS (
+               SELECT id, id FROM groups UNION SELECT top, g.id FROM inside JOIN groups g ON g.parent_id = inside.id)
+             SELECT g.id, g.name, g.parent_id, g.icon, count(DISTINCT m.post_id)
+             FROM groups g JOIN inside ON inside.top = g.id LEFT JOIN membership m ON m.group_id = inside.id
+             WHERE g.section = ? GROUP BY g.id",
+        )?;
+        let mut found: Vec<Group> = statement
+            .query_map([section.name()], |r| {
+                let id = r.get(0)?;
+                Ok(Group {
+                    id,
+                    name: r.get(1)?,
+                    path: paths.remove(&id).unwrap_or_default(),
+                    parent: r.get(2)?,
+                    icon: r.get(3)?,
+                    count: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        // The separator sorts before any letter, so `Code / Git` comes before `Code 2`.
+        found.sort_by_cached_key(|g| g.path.to_lowercase().replace(SEPARATOR, "\u{1}"));
+        Ok(found)
+    }
+
+    fn name(&self, id: i64) -> Result<String> {
+        let sql = "SELECT name FROM groups WHERE id = ?";
+        let found = self.conn.query_row(sql, [id], |r| r.get(0)).optional()?;
+        Ok(found.ok_or("That folder no longer exists.")?)
+    }
+
+    pub fn post(&self, id: i64) -> Result<Post> {
+        let filter = Filter {
+            id: Some(id),
+            ..Filter::default()
+        };
+        Ok(self
+            .posts(&filter)?
+            .pop()
+            .ok_or("that post is not in the library")?)
+    }
+
+    /// Every change to groups goes through here, so every one of them can be undone.
+    fn edit<T>(
+        &mut self,
+        label: &str,
+        change: impl FnOnce(&Transaction) -> Result<T>,
+    ) -> Result<T> {
+        let tx = self.conn.transaction()?;
+        let mut before = Snapshot {
+            groups: rows(
+                &tx,
+                "SELECT id, name, parent_id, icon, section FROM groups",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?,
+            folders: rows(
+                &tx,
+                "SELECT id, name, source_id, group_id, section FROM folders",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?,
+            membership: rows(
+                &tx,
+                "SELECT post_id, group_id, placed_by FROM membership",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?,
+            used: waiting(&tx)?,
+        };
+        let old_paths = paths(&tx, Section::Posts)?;
+        let done = change(&tx)?;
+        let left = waiting(&tx)?;
+        before.used.retain(|w| !left.contains(w));
+        follow(&tx, &old_paths)?;
+        tx.execute(
+            "INSERT INTO undo (label, state) VALUES (?, ?)",
+            params![label, serde_json::to_string(&before)?],
+        )?;
+        tx.execute(
+            "DELETE FROM undo WHERE id <= (SELECT max(id) FROM undo) - ?",
+            [UNDO_STEPS],
+        )?;
+        tx.commit()?;
+        Ok(done)
+    }
+
+    /// What the next undo would take back.
+    pub fn undo_label(&self) -> Result<Option<String>> {
+        let sql = "SELECT label FROM undo ORDER BY id DESC LIMIT 1";
+        Ok(self.conn.query_row(sql, [], |r| r.get(0)).optional()?)
+    }
+
+    pub fn undo(&mut self) -> Result<String> {
+        let tx = self.conn.transaction()?;
+        let last: Option<(i64, String, String)> = tx
+            .query_row(
+                "SELECT id, label, state FROM undo ORDER BY id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (id, label, state) = last.ok_or("there is nothing to undo")?;
+        let before: Snapshot = serde_json::from_str(&state)?;
+        let old_paths = paths(&tx, Section::Posts)?;
+        tx.execute_batch("DELETE FROM membership; DELETE FROM folders; DELETE FROM groups;")?;
+        for row in before.groups {
+            tx.execute("INSERT INTO groups VALUES (?, ?, ?, ?, ?)", row)?;
+        }
+        for row in before.folders {
+            tx.execute("INSERT INTO folders VALUES (?, ?, ?, ?, ?)", row)?;
+        }
+        for row in before.membership {
+            tx.execute("INSERT INTO membership VALUES (?, ?, ?)", row)?;
+        }
+        for row in before.used {
+            tx.execute("INSERT OR IGNORE INTO proposals VALUES (?, ?, ?, ?)", row)?;
+        }
+        follow(&tx, &old_paths)?;
+        tx.execute("DELETE FROM undo WHERE id = ?", [id])?;
+        tx.commit()?;
+        Ok(label)
+    }
+
+    pub fn create_group(
+        &mut self,
+        name: &str,
+        parent: Option<i64>,
+        section: Section,
+    ) -> Result<i64> {
+        let name = clean(name)?;
+        if let Some(parent) = parent
+            && section_of(&self.conn, parent)? != section.name()
+        {
+            return Err(APART.into());
+        }
+        self.edit(&format!("Created {name}"), |tx| {
+            tx.execute(
+                "INSERT INTO groups (name, parent_id, section) VALUES (?, ?, ?)",
+                params![name, parent, section.name()],
+            )
+            .map_err(|_| taken(name))?;
+            Ok(tx.last_insert_rowid())
+        })
+    }
+
+    pub fn rename_group(&mut self, id: i64, name: &str) -> Result<()> {
+        let name = clean(name)?;
+        self.edit(&format!("Renamed to {name}"), |tx| {
+            tx.execute("UPDATE groups SET name = ? WHERE id = ?", params![name, id])
+                .map_err(|_| taken(name))?;
+            Ok(())
+        })
+    }
+
+    /// `None` lets the page pick an icon from the name again.
+    pub fn set_icon(&mut self, id: i64, icon: Option<&str>) -> Result<()> {
+        if icon.is_some_and(|i| !i.chars().all(|c| c.is_ascii_lowercase() || c == '_')) {
+            return Err("That is not an icon.".into());
+        }
+        let label = format!("Changed the icon of {}", self.name(id)?);
+        self.edit(&label, |tx| {
+            tx.execute("UPDATE groups SET icon = ? WHERE id = ?", params![icon, id])?;
+            Ok(())
+        })
+    }
+
+    /// Moves a folder with everything in it. Without `into` it goes to the top level.
+    pub fn move_group(&mut self, id: i64, into: Option<i64>) -> Result<()> {
+        let name = self.name(id)?;
+        let label = match into {
+            Some(into) => format!("Moved {name} into {}", self.name(into)?),
+            None => format!("Moved {name} to the top level"),
+        };
+        self.edit(&label, |tx| {
+            if let Some(into) = into {
+                outside(tx, id, into)?;
+            }
+            tx.execute(
+                "UPDATE groups SET parent_id = ? WHERE id = ?",
+                params![into, id],
+            )
+            .map_err(|_| taken(&name))?;
+            Ok(())
+        })
+    }
+
+    /// Puts both folders in a new one, which takes the place of `onto`.
+    pub fn combine_groups(&mut self, id: i64, onto: i64) -> Result<i64> {
+        let (name, other) = (self.name(id)?, self.name(onto)?);
+        let both = if name == other {
+            name.clone()
+        } else {
+            format!("{other} and {name}")
+        };
+        self.edit(&format!("Combined {other} and {name}"), |tx| {
+            outside(tx, id, onto)?;
+            let parent = parent(tx, onto)?;
+            tx.execute(
+                "INSERT INTO groups (name, parent_id, section) SELECT ?, parent_id, section FROM groups WHERE id = ?",
+                params![free_name(tx, parent, &both, &section_of(tx, onto)?)?, onto],
+            )?;
+            let made = tx.last_insert_rowid();
+            for (group, name) in [(onto, &other), (id, &name)] {
+                put(tx, group, Some(made), name)?;
+            }
+            Ok(made)
+        })
+    }
+
+    /// Only the folder goes. Its posts stay, and the folders inside it move up one level.
+    pub fn delete_group(&mut self, id: i64) -> Result<()> {
+        let label = format!("Deleted the folder {}", self.name(id)?);
+        self.edit(&label, |tx| {
+            let up = parent(tx, id)?;
+            remove(tx, id, up)
+        })
+    }
+
+    pub fn merge_groups(&mut self, from: i64, into: i64) -> Result<()> {
+        let label = format!("Merged {} into {}", self.name(from)?, self.name(into)?);
+        self.edit(&label, |tx| merge(tx, from, into, "owner"))
+    }
+
+    /// The owner's edit of many posts at once. `only` first takes them out of every other group of the section.
+    pub fn place(&mut self, posts: &[i64], add: &[i64], remove: &[i64], only: bool) -> Result<()> {
+        let section = match add.iter().chain(remove).next() {
+            Some(&group) => section_of(&self.conn, group)?,
+            None => return Ok(()),
+        };
+        let many = &section[..section.len() - usize::from(posts.len() == 1)];
+        let verb = match (add.is_empty(), only) {
+            (true, _) => "Removed",
+            (false, true) => "Moved",
+            (false, false) => "Added",
+        };
+        let tail = if add.is_empty() { " from folders" } else { "" };
+        self.edit(&format!("{verb} {} {many}{tail}", posts.len()), |tx| {
+            for &post in posts {
+                if only {
+                    let sql = "DELETE FROM membership WHERE post_id = ?
+                         AND group_id IN (SELECT id FROM groups WHERE section = ?)";
+                    tx.execute(sql, params![post, section])?;
+                }
+                for &group in remove {
+                    tx.execute(
+                        "DELETE FROM membership WHERE post_id = ? AND group_id = ?",
+                        [post, group],
+                    )?;
+                }
+                for &group in add {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO membership VALUES (?, ?, 'owner')",
+                        [post, group],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn results(&self, post: i64) -> Result<Vec<Saved>> {
+        let sql = "SELECT id, label, prompt, text, transcript, created_at FROM results WHERE post_id = ? ORDER BY id DESC";
+        let mut statement = self.conn.prepare(sql)?;
+        let found = statement.query_map([post], |r| {
+            Ok(Saved {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                prompt: r.get(2)?,
+                text: r.get(3)?,
+                transcript: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        })?;
+        Ok(found.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_result(
+        &self,
+        post: i64,
+        label: &str,
+        prompt: &str,
+        text: &str,
+        transcript: bool,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO results (post_id, label, prompt, text, transcript) VALUES (?, ?, ?, ?, ?)",
+            params![post, label, prompt, text, transcript],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_result(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM results WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// The given posts, without those the owner placed by hand or that already have a suggestion waiting.
+    pub fn open_to_suggestions(&self, ids: &[i64]) -> Result<Vec<Post>> {
+        let sql = format!(
+            "{IN_POST_FOLDERS} AND placed_by = 'owner' UNION SELECT post_id FROM proposals"
+        );
+        let closed: Vec<Option<i64>> = rows(&self.conn, &sql, |r| r.get(0))?;
+        let mut posts = self.posts(&Filter::default())?;
+        posts.retain(|p| ids.contains(&p.id) && !closed.contains(&Some(p.id)));
+        Ok(posts)
+    }
+
+    /// Stores a suggestion and returns how many were stored: none for a merge that would move the owner's posts.
+    pub fn suggest(&self, suggestion: &Suggestion) -> Result<usize> {
+        let sql =
+            "INSERT OR IGNORE INTO proposals (post_id, from_group, into_group) VALUES (?, ?, ?)";
+        Ok(match suggestion {
+            Suggestion::Merge { from, into } => {
+                let waiting = "SELECT 1 FROM proposals WHERE post_id IS NULL AND from_group = ?";
+                if holds_owner_posts(&self.conn, *from)?
+                    || self.conn.prepare(waiting)?.exists([from])?
+                {
+                    return Ok(0);
+                }
+                self.conn.execute(sql, params![None::<i64>, from, into])?
+            }
+            Suggestion::Place { post, from, into } => {
+                self.conn.execute(sql, params![post, from, into])?
+            }
+        })
+    }
+
+    pub fn proposals(&self) -> Result<Vec<Proposal>> {
+        let sql = "SELECT p.id, p.post_id, coalesce(posts.creator, ''), coalesce(posts.caption, ''), p.from_group, p.into_group,
+             (SELECT count(*) FROM membership m JOIN groups g ON g.id = m.group_id
+              WHERE m.post_id = p.post_id AND g.section = 'posts')
+             FROM proposals p LEFT JOIN posts ON posts.id = p.post_id
+             ORDER BY p.post_id IS NOT NULL, p.id";
+        let paths = paths(&self.conn, Section::Posts)?;
+        rows(&self.conn, sql, |r| {
+            let post: Option<i64> = r.get(1)?;
+            let from: Option<i64> = r.get(4)?;
+            let from = from.and_then(|id| paths.get(&id).cloned());
+            let into: String = r.get(5)?;
+            let groups: i64 = r.get(6)?;
+            let change = match (post, from) {
+                (None, from) => format!("Merge {} → {into}", from.unwrap_or_default()),
+                (_, Some(from)) => format!("{from} → {into}"),
+                (_, None) if groups == 0 => format!("Unsorted → {into}"),
+                (_, None) => format!("Add folder: {into}"),
+            };
+            Ok(Proposal {
+                id: r.get(0)?,
+                post,
+                creator: r.get(2)?,
+                caption: r.get(3)?,
+                change,
+            })
+        })
+    }
+
+    pub fn dismiss(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM proposals WHERE id = ?", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Applies the given suggestions and returns how many changed something. The owner's placements win.
+    pub fn apply(&mut self, ids: &[i64]) -> Result<usize> {
+        let many = if ids.len() == 1 {
+            "suggestion"
+        } else {
+            "suggestions"
+        };
+        self.edit(&format!("Applied {} AI {many}", ids.len()), |tx| {
+            let mut changed = 0;
+            for id in ids {
+                let found: Option<(Option<i64>, Option<i64>, String)> = tx
+                    .query_row(
+                        "DELETE FROM proposals WHERE id = ? RETURNING post_id, from_group, into_group",
+                        [id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                let Some((post, from, path)) = found else { continue };
+                let by_hand = match (post, from) {
+                    (Some(post), _) => tx
+                        .prepare(&format!("{IN_POST_FOLDERS} AND m.post_id = ? AND placed_by = 'owner'"))?
+                        .exists([post])?,
+                    (None, Some(from)) => holds_owner_posts(tx, from)?,
+                    (None, None) => true,
+                };
+                if by_hand {
+                    continue;
+                }
+                let into = folder_at(tx, &path)?;
+                match (post, from) {
+                    (Some(post), from) => {
+                        tx.execute(
+                            "DELETE FROM membership WHERE post_id = ? AND group_id = ?",
+                            params![post, from],
+                        )?;
+                        tx.execute("INSERT OR IGNORE INTO membership VALUES (?, ?, 'ai')", [post, into])?;
+                    }
+                    (None, Some(from)) if !within(tx, from, into)? => merge(tx, from, into, "ai")?,
+                    _ => continue,
+                }
+                changed += 1;
+            }
+            Ok(changed)
+        })
+    }
+
+    pub fn shortcode_exists(&self, shortcode: &str) -> Result<bool> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM posts WHERE shortcode = ?",
+                [shortcode],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+}
+
+fn version(conn: &Connection) -> Result<Option<i64>> {
+    let sql = "SELECT 1 FROM sqlite_master WHERE name = 'app_schema'";
+    if !conn.prepare(sql)?.exists([])? {
+        return Ok(None);
+    }
+    Ok(Some(conn.query_row(
+        "SELECT version FROM app_schema",
+        [],
+        |r| r.get(0),
+    )?))
+}
+
+/// The same file name that reel-runbooks gives its own backups.
+fn back_up(conn: &Connection, database: &Path) -> Result<()> {
+    let sql = "SELECT strftime('.bak-%Y%m%d-%H%M%S', 'now', 'localtime')";
+    let ending: String = conn.query_row(sql, [], |r| r.get(0))?;
+    let mut backup = database.as_os_str().to_owned();
+    backup.push(ending);
+    conn.backup(MAIN_DB, &backup, None::<fn(rusqlite::backup::Progress)>)?;
+    println!("Backed up the database to {}", Path::new(&backup).display());
+    Ok(())
+}
+
+fn upgrade(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    let from = version(&tx)?.unwrap_or(VERSION);
+    if from < 2 {
+        // Which section a link belongs to. Older undo steps hold no runbook folders and would drop them.
+        tx.execute_batch(
+            "ALTER TABLE folders ADD COLUMN section TEXT NOT NULL DEFAULT 'posts';
+             DELETE FROM undo;",
+        )?;
+    }
+    if from < 3 {
+        tx.execute_batch(UPDATES)?;
+    }
+    tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Makes the app's tables and fills them from its former own database, all in one transaction.
+fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
+    if let Some(old) = old {
+        conn.execute("ATTACH ? AS old", [old.to_string_lossy()])?;
+    }
+    let tx = conn.transaction()?;
+    // Another process may have made them while this one waited for the lock.
+    if version(&tx)?.is_none() {
+        tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(UPDATES)?;
+        tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
+        if old.is_some() {
+            copy(&tx)?;
+        }
+        tx.commit()?;
+    } else {
+        drop(tx);
+    }
+    if old.is_some() {
+        conn.execute("DETACH old", [])?;
+    }
+    Ok(())
+}
+
+fn copy(tx: &Transaction) -> Result<()> {
+    for (into, from) in MOVE {
+        let table = into.split(' ').next().unwrap_or(into);
+        if !tx
+            .prepare("SELECT 1 FROM old.sqlite_master WHERE name = ?")?
+            .exists([table])?
+        {
+            continue;
+        }
+        let copied = tx.execute(&format!("INSERT INTO main.{into} {from}"), [])?;
+        let held: i64 = tx.query_row(&format!("SELECT count(*) FROM old.{table}"), [], |r| {
+            r.get(0)
+        })?;
+        if copied as i64 != held {
+            return Err(
+                format!("Moved {copied} of {held} rows of {table}. Nothing was changed.").into(),
+            );
+        }
+        if table == "posts" {
+            println!("Moving {held} posts into the shared database. library.db is kept.");
+        }
+    }
+    Ok(())
+}
+
+fn rows<T>(
+    conn: &Connection,
+    sql: &str,
+    read: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut statement = conn.prepare(sql)?;
+    let found = statement.query_map([], read)?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
+fn holds_owner_posts(conn: &Connection, group: i64) -> Result<bool> {
+    let sql = "SELECT 1 FROM membership WHERE group_id = ? AND placed_by = 'owner'";
+    Ok(conn.prepare(sql)?.exists([group])?)
+}
+
+fn merge(tx: &Transaction, from: i64, into: i64, by: &str) -> Result<()> {
+    outside(tx, from, into)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO membership SELECT post_id, ?2, ?3 FROM membership WHERE group_id = ?1",
+        params![from, into, by],
+    )?;
+    tx.execute(
+        "UPDATE folders SET group_id = ?2 WHERE group_id = ?1",
+        [from, into],
+    )?;
+    remove(tx, from, Some(into))
+}
+
+/// Deletes one folder and hands the folders inside it to `heir`.
+fn remove(tx: &Transaction, id: i64, heir: Option<i64>) -> Result<()> {
+    let mut statement = tx.prepare("SELECT id, name FROM groups WHERE parent_id = ?")?;
+    let inside: Vec<(i64, String)> = statement
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    // Deleted first, so that a folder of the same name inside it can take its place.
+    tx.execute("DELETE FROM groups WHERE id = ?", [id])?;
+    for (child, name) in inside {
+        put(tx, child, heir, &name)?;
+    }
+    Ok(())
+}
+
+fn put(tx: &Transaction, id: i64, parent: Option<i64>, name: &str) -> Result<()> {
+    let name = free_name(tx, parent, name, &section_of(tx, id)?)?;
+    tx.execute(
+        "UPDATE groups SET parent_id = ?, name = ? WHERE id = ?",
+        params![parent, name, id],
+    )?;
+    Ok(())
+}
+
+/// The name itself, or with the first number that makes it unique there.
+fn free_name(tx: &Transaction, parent: Option<i64>, name: &str, section: &str) -> Result<String> {
+    let sql = "SELECT 1 FROM groups WHERE parent_id IS ? AND name = ? AND section = ?";
+    let mut statement = tx.prepare(sql)?;
+    let mut free = name.to_string();
+    let mut number = 2;
+    while statement.exists(params![parent, free, section])? {
+        free = format!("{name} {number}");
+        number += 1;
+    }
+    Ok(free)
+}
+
+const APART: &str = "Posts and runbooks have separate folders.";
+
+fn section_of(conn: &Connection, id: i64) -> Result<String> {
+    let sql = "SELECT section FROM groups WHERE id = ?";
+    let found = conn.query_row(sql, [id], |r| r.get(0)).optional()?;
+    Ok(found.ok_or("That folder no longer exists.")?)
+}
+
+fn parent(conn: &Connection, id: i64) -> Result<Option<i64>> {
+    let sql = "SELECT parent_id FROM groups WHERE id = ?";
+    Ok(conn
+        .query_row(sql, [id], |r| r.get(0))
+        .optional()?
+        .flatten())
+}
+
+/// Whether `id` is `top` or lies anywhere inside it.
+fn within(conn: &Connection, top: i64, id: i64) -> Result<bool> {
+    let mut at = Some(id);
+    while let Some(id) = at {
+        if id == top {
+            return Ok(true);
+        }
+        at = parent(conn, id)?;
+    }
+    Ok(false)
+}
+
+fn outside(conn: &Connection, id: i64, target: i64) -> Result<()> {
+    if section_of(conn, id)? != section_of(conn, target)? {
+        return Err(APART.into());
+    }
+    if within(conn, id, target)? {
+        return Err("A folder cannot go into itself or a folder inside it.".into());
+    }
+    Ok(())
+}
+
+const SEPARATOR: &str = " / ";
+
+fn paths(conn: &Connection, section: Section) -> Result<HashMap<i64, String>> {
+    let sql = "WITH RECURSIVE tree (id, path) AS (
+        SELECT id, name FROM groups WHERE parent_id IS NULL AND section = ?
+        UNION ALL SELECT g.id, path || ' / ' || g.name FROM tree JOIN groups g ON g.parent_id = tree.id)
+        SELECT id, path FROM tree";
+    let mut statement = conn.prepare(sql)?;
+    let found = statement.query_map([section.name()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The folder of posts with this path. What is missing of it is made.
+fn folder_at(tx: &Transaction, path: &str) -> Result<i64> {
+    if let Some((id, _)) = paths(tx, Section::Posts)?
+        .into_iter()
+        .find(|(_, p)| p == path)
+    {
+        return Ok(id);
+    }
+    let mut parent: Option<i64> = None;
+    for name in path.split(SEPARATOR) {
+        let sql = "SELECT id FROM groups WHERE parent_id IS ? AND name = ? AND section = 'posts'";
+        let known = tx
+            .query_row(sql, params![parent, name], |r| r.get(0))
+            .optional()?;
+        parent = Some(match known {
+            Some(id) => id,
+            None => {
+                let sql = "INSERT INTO groups (name, parent_id) VALUES (?, ?)";
+                tx.execute(sql, params![clean(name)?, parent])?;
+                tx.last_insert_rowid()
+            }
+        });
+    }
+    Ok(parent.ok_or("A folder needs a name.")?)
+}
+
+/// Suggestions name their folder by path, so they change along with a folder that was renamed or moved.
+fn follow(tx: &Transaction, old: &HashMap<i64, String>) -> Result<()> {
+    for (id, new) in paths(tx, Section::Posts)? {
+        let Some(old) = old.get(&id).filter(|old| **old != new) else {
+            continue;
+        };
+        tx.execute(
+            "UPDATE proposals SET into_group = ?2 || substr(into_group, length(?1) + 1)
+             WHERE into_group = ?1 OR substr(into_group, 1, length(?1) + 3) = ?1 || ' / '",
+            [old, &new],
+        )?;
+    }
+    Ok(())
+}
+
+fn taken(name: &str) -> String {
+    format!("There is already a folder named {name} there. Merge the two, or rename one first.")
+}
+
+fn clean(name: &str) -> Result<&str> {
+    match name.trim() {
+        "" => Err("A folder needs a name.".into()),
+        name => Ok(name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir;
+
+    /// The tables of `library.db`, as the app made them before it shared a database.
+    const LEGACY: &str = "
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY, shortcode TEXT NOT NULL UNIQUE, url TEXT NOT NULL, kind TEXT NOT NULL,
+  creator TEXT NOT NULL, caption TEXT NOT NULL, hashtags TEXT NOT NULL, saved_at INTEGER NOT NULL,
+  saved_exact INTEGER NOT NULL, duration REAL NOT NULL, has_picture INTEGER NOT NULL DEFAULT 0);
+CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(caption, creator, hashtags);
+CREATE TABLE IF NOT EXISTS groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS membership (
+  post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
+  group_id INTEGER NOT NULL REFERENCES groups ON DELETE CASCADE,
+  placed_by TEXT NOT NULL, PRIMARY KEY (post_id, group_id));
+-- Which group an imported folder feeds. NULL once the owner deletes that group.
+CREATE TABLE IF NOT EXISTS folders (name TEXT PRIMARY KEY, group_id INTEGER REFERENCES groups ON DELETE SET NULL);
+-- Folder placements already applied, so a later import never repeats one the owner undid.
+CREATE TABLE IF NOT EXISTS imported (post_id INTEGER NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (post_id, folder));
+CREATE TABLE IF NOT EXISTS comments (
+  post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
+  username TEXT NOT NULL, text TEXT NOT NULL, likes INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS comments_post ON comments (post_id);
+CREATE TABLE IF NOT EXISTS results (
+  id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE, label TEXT NOT NULL,
+  prompt TEXT NOT NULL, text TEXT NOT NULL, transcript INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()));
+-- AI suggestions waiting for the owner. Without a post it is a merge. No foreign key on the group: undo rewrites groups.
+CREATE TABLE IF NOT EXISTS proposals (
+  id INTEGER PRIMARY KEY, post_id INTEGER REFERENCES posts ON DELETE CASCADE, from_group INTEGER, into_group TEXT NOT NULL,
+  UNIQUE (post_id));
+CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL);
+";
+
+    /// A library with two posts, one linked folder, and a reel-runbooks database with one reel.
+    fn two_databases(name: &str) -> (PathBuf, PathBuf) {
+        let data = test_dir(name);
+        let legacy = Connection::open(data.join("library.db")).unwrap();
+        legacy.execute_batch(LEGACY).unwrap();
+        legacy
+            .execute_batch(
+                "INSERT INTO posts VALUES (1, 'A', 'u', 'video', 'x', 'miso', '', 5, 1, 0, 0), (2, 'B', 'u', 'photo', 'y', 'git', '', 6, 1, 0, 0);
+                 INSERT INTO posts_fts (rowid, caption, creator, hashtags) VALUES (1, 'miso', 'x', ''), (2, 'git', 'y', '');
+                 INSERT INTO groups VALUES (7, 'Cooking');
+                 INSERT INTO membership VALUES (1, 7, 'import');
+                 INSERT INTO folders VALUES ('Food', 7);
+                 INSERT INTO imported VALUES (1, 'Food'), (2, 'Food');
+                 INSERT INTO comments VALUES (1, 'z', 'yum', 2, 3);
+                 INSERT INTO results (post_id, label, prompt, text, transcript) VALUES (2, 'Runbook', 'p', 't', 0);",
+            )
+            .unwrap();
+        let shared = data.join("reel-runbooks.db");
+        let reels = Connection::open(&shared).unwrap();
+        reels
+            .execute_batch("CREATE TABLE reels (shortcode TEXT PRIMARY KEY); INSERT INTO reels VALUES ('A'); PRAGMA user_version = 1;")
+            .unwrap();
+        (shared, data)
+    }
+
+    fn number(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn backups(data: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(data)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .filter(|p| {
+                let name = p.to_string_lossy();
+                name.contains("reel-runbooks.db.bak-")
+                    && !name.ends_with("-wal")
+                    && !name.ends_with("-shm")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn moves_the_old_library_once_and_leaves_the_other_tool_alone() {
+        let (shared, data) = two_databases("move");
+        let mut db = Db::open(&shared, &data).unwrap();
+        assert_eq!(db.groups(Section::Posts).unwrap()[0].name, "Cooking");
+        assert_eq!(db.post(1).unwrap().groups, [7]);
+        assert_eq!(db.comments(1).unwrap().len(), 1);
+        assert_eq!(db.results(2).unwrap().len(), 1);
+        let search = Filter {
+            text: "miso",
+            ..Filter::default()
+        };
+        assert_eq!(db.posts(&search).unwrap().len(), 1);
+        assert_eq!(
+            number(
+                &db.conn,
+                "SELECT count(*) FROM imported i JOIN folders f ON f.id = i.folder_id WHERE f.name = 'Food'"
+            ),
+            2
+        );
+        assert_eq!(number(&db.conn, "PRAGMA user_version"), 1);
+        assert_eq!(number(&db.conn, "SELECT count(*) FROM reels"), 1);
+
+        let backup = Connection::open(&backups(&data)[0]).unwrap();
+        assert_eq!(number(&backup, "SELECT count(*) FROM reels"), 1);
+        assert_eq!(
+            number(
+                &backup,
+                "SELECT count(*) FROM sqlite_master WHERE name = 'posts'"
+            ),
+            0
+        );
+        let legacy = Connection::open(data.join("library.db")).unwrap();
+        assert_eq!(number(&legacy, "SELECT count(*) FROM posts"), 2);
+
+        db.delete_group(7).unwrap();
+        drop(db);
+        let db = Db::open(&shared, &data).unwrap();
+        assert!(db.groups(Section::Posts).unwrap().is_empty());
+        assert_eq!(backups(&data).len(), 1);
+    }
+
+    #[test]
+    fn a_failed_move_leaves_nothing_behind_and_is_tried_again() {
+        let (shared, data) = two_databases("move-fails");
+        let legacy = Connection::open(data.join("library.db")).unwrap();
+        legacy
+            .execute_batch(
+                "PRAGMA foreign_keys = OFF; INSERT INTO membership VALUES (99, 7, 'owner');",
+            )
+            .unwrap();
+        assert!(Db::open(&shared, &data).is_err());
+        let conn = Connection::open(&shared).unwrap();
+        assert_eq!(number(&conn, "SELECT count(*) FROM sqlite_master"), 2);
+        legacy
+            .execute("DELETE FROM membership WHERE post_id = 99", [])
+            .unwrap();
+        assert_eq!(
+            Db::open(&shared, &data)
+                .unwrap()
+                .posts(&Filter::default())
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    /// Three posts and the folders Code (1), Food (2) and Music (3), with post 1 in Code and Food and post 2 in Food.
+    fn folders(name: &str) -> Db {
+        let data = test_dir(name);
+        let mut db = Db::open(&data.join("app.db"), &data).unwrap();
+        for id in 1..=3 {
+            let sql =
+                "INSERT INTO posts VALUES (?1, 'P' || ?1, 'u', 'video', 'x', '', '', ?1, 1, 0, 0)";
+            db.conn.execute(sql, [id]).unwrap();
+        }
+        for name in ["Code", "Food", "Music"] {
+            db.create_group(name, None, Section::Posts).unwrap();
+        }
+        db.place(&[1], &[1, 2], &[], false).unwrap();
+        db.place(&[2], &[2], &[], false).unwrap();
+        db
+    }
+
+    fn tree(db: &Db) -> Vec<(String, i64)> {
+        let groups = db.groups(Section::Posts).unwrap();
+        groups.into_iter().map(|g| (g.path, g.count)).collect()
+    }
+
+    fn paths(db: &Db) -> Vec<String> {
+        tree(db).into_iter().map(|(path, _)| path).collect()
+    }
+
+    #[test]
+    fn combining_makes_a_parent_that_counts_each_post_once() {
+        let mut db = folders("combine");
+        let start = tree(&db);
+        let both = db.combine_groups(2, 1).unwrap();
+        let expected = [
+            ("Code and Food", 2),
+            ("Code and Food / Code", 1),
+            ("Code and Food / Food", 2),
+            ("Music", 0),
+        ];
+        assert_eq!(tree(&db), expected.map(|(p, n)| (p.to_string(), n)));
+        let inside = Filter {
+            group: Some(Some(both)),
+            ..Filter::default()
+        };
+        assert_eq!(db.posts(&inside).unwrap().len(), 2);
+        assert_eq!(db.undo_label().unwrap().unwrap(), "Combined Code and Food");
+        db.undo().unwrap();
+        assert_eq!(tree(&db), start);
+    }
+
+    #[test]
+    fn combining_deep_in_the_tree_stays_there_and_finds_a_free_name() {
+        let mut db = folders("combine-deep");
+        db.move_group(1, Some(3)).unwrap();
+        db.create_group("Code and Food", Some(3), Section::Posts)
+            .unwrap();
+        db.combine_groups(2, 1).unwrap();
+        assert_eq!(
+            paths(&db),
+            [
+                "Music",
+                "Music / Code and Food",
+                "Music / Code and Food 2",
+                "Music / Code and Food 2 / Code",
+                "Music / Code and Food 2 / Food"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_never_goes_inside_itself_or_beside_its_own_name() {
+        let mut db = folders("refuse");
+        db.move_group(1, Some(2)).unwrap();
+        db.move_group(3, Some(1)).unwrap();
+        let start = tree(&db);
+        assert!(db.move_group(2, Some(2)).is_err());
+        assert!(db.move_group(2, Some(3)).is_err());
+        assert!(db.combine_groups(2, 3).is_err());
+        assert!(db.merge_groups(2, 3).is_err());
+        assert!(db.move_group(1, Some(99)).is_err());
+        db.create_group("Music", None, Section::Posts).unwrap();
+        assert!(
+            db.move_group(3, None)
+                .unwrap_err()
+                .to_string()
+                .contains("Music")
+        );
+        db.undo().unwrap();
+        assert_eq!(tree(&db), start);
+    }
+
+    #[test]
+    fn deleting_and_merging_keep_the_folders_inside() {
+        let mut db = folders("delete");
+        db.move_group(1, Some(2)).unwrap();
+        db.create_group("Code", None, Section::Posts).unwrap();
+        db.delete_group(2).unwrap();
+        assert_eq!(paths(&db), ["Code", "Code 2", "Music"]);
+        assert_eq!(db.post(1).unwrap().groups, [1]);
+        db.undo().unwrap();
+        db.merge_groups(2, 3).unwrap();
+        assert_eq!(paths(&db), ["Code", "Music", "Music / Code"]);
+    }
+
+    #[test]
+    fn an_icon_survives_a_rename_and_an_undo() {
+        let mut db = folders("icon");
+        db.set_icon(1, Some("terrain")).unwrap();
+        db.rename_group(1, "Hills").unwrap();
+        db.rename_group(1, "Peaks").unwrap();
+        db.undo().unwrap();
+        let icon = |db: &Db| {
+            db.groups(Section::Posts)
+                .unwrap()
+                .into_iter()
+                .find(|g| g.id == 1)
+                .unwrap()
+                .icon
+        };
+        assert_eq!(icon(&db).as_deref(), Some("terrain"));
+        assert!(db.set_icon(1, Some("\"><script>")).is_err());
+        db.set_icon(1, None).unwrap();
+        assert_eq!(icon(&db), None);
+    }
+
+    #[test]
+    fn a_waiting_suggestion_follows_its_folder() {
+        let mut db = folders("follow");
+        for (post, into) in [(2, "Music"), (3, "Music / Jazz")] {
+            let place = Suggestion::Place {
+                post,
+                from: None,
+                into,
+            };
+            db.suggest(&place).unwrap();
+        }
+        db.conn
+            .execute("UPDATE membership SET placed_by = 'ai'", [])
+            .unwrap();
+        db.move_group(3, Some(1)).unwrap();
+        let ids: Vec<i64> = db.proposals().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(
+            db.proposals().unwrap()[0].change,
+            "Add folder: Code / Music"
+        );
+        db.undo().unwrap();
+        assert_eq!(db.proposals().unwrap()[0].change, "Add folder: Music");
+        db.move_group(3, Some(1)).unwrap();
+        assert_eq!(db.apply(&ids).unwrap(), 2);
+        assert_eq!(
+            paths(&db),
+            ["Code", "Code / Music", "Code / Music / Jazz", "Food"]
+        );
+    }
+
+    #[test]
+    fn upgrades_a_database_of_version_1_after_a_backup() {
+        let dir = test_dir("db-upgrade");
+        let file = dir.join("app.db");
+        let mut db = Db::open(&file, &dir).unwrap();
+        let food = db.create_group("Food", None, Section::Posts).unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO folders (name, group_id) SELECT name, id FROM groups;
+                 ALTER TABLE folders DROP COLUMN section; DROP TABLE updates; DROP TABLE collection_counts;
+                 UPDATE app_schema SET version = 1;",
+            )
+            .unwrap();
+        drop(db);
+        let mut db = Db::open(&file, &dir).unwrap();
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), VERSION);
+        assert_eq!(
+            number(
+                &db.conn,
+                "SELECT count(*) FROM folders WHERE section = 'posts'"
+            ),
+            1
+        );
+        assert_eq!(db.groups(Section::Posts).unwrap()[0].id, food);
+        assert!(
+            db.undo().is_err(),
+            "older undo steps know no runbook folders"
+        );
+        let made = std::fs::read_dir(&dir).unwrap();
+        let names = made.map(|f| f.unwrap().file_name().into_string().unwrap());
+        assert_eq!(names.filter(|n| n.contains(".bak-")).count(), 1);
+        Db::open(&file, &dir).unwrap();
+    }
+
+    #[test]
+    fn upgrades_a_database_of_version_2_and_keeps_its_undo_steps() {
+        let dir = test_dir("db-upgrade-2");
+        let file = dir.join("app.db");
+        let mut db = Db::open(&file, &dir).unwrap();
+        let food = db.create_group("Food", None, Section::Posts).unwrap();
+        db.rename_group(food, "Meals").unwrap();
+        db.conn
+            .execute_batch("DROP TABLE updates; DROP TABLE collection_counts; UPDATE app_schema SET version = 2;")
+            .unwrap();
+        drop(db);
+        let mut db = Db::open(&file, &dir).unwrap();
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), 3);
+        assert_eq!(number(&db.conn, "SELECT count(*) FROM updates"), 0);
+        assert_eq!(
+            number(&db.conn, "SELECT count(*) FROM collection_counts"),
+            0
+        );
+        db.undo().unwrap();
+        assert_eq!(db.groups(Section::Posts).unwrap()[0].name, "Food");
+        let made = std::fs::read_dir(&dir).unwrap();
+        let names = made.map(|f| f.unwrap().file_name().into_string().unwrap());
+        assert_eq!(names.filter(|n| n.contains(".bak-")).count(), 1);
+    }
+
+    #[test]
+    fn refuses_a_database_from_a_newer_app() {
+        let data = test_dir("newer");
+        let shared = data.join("new/reel-runbooks.db");
+        let db = Db::open(&shared, &data).unwrap();
+        db.conn
+            .execute("UPDATE app_schema SET version = 99", [])
+            .unwrap();
+        assert!(Db::open(&shared, &data).is_err());
+    }
+}

@@ -12,3 +12,9 @@ def isolated_config_root(tmp_path, monkeypatch):
     root = tmp_path / "config-root"
     monkeypatch.setenv("TOOLS_CONFIG", str(root))
     return root
+
+
+@pytest.fixture(autouse=True)
+def no_installed_app(monkeypatch):
+    """No test reaches an app that happens to be installed on this machine."""
+    monkeypatch.setattr("reel_runbooks.app.find", lambda: None)

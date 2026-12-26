@@ -1,0 +1,9 @@
+/target/
+# Personal data never belongs here: app data, exports and databases.
+/data/
+/export/
+*.db
+*.db-*
+saved_posts*.json
+*.jsonl
+.env

@@ -13,9 +13,11 @@ Do not post exploit details in a public issue. Expect a first reply within a wee
 | Instagram write actions | None. The tool never likes, follows, saves or posts. |
 | Your Instagram export | Read locally. Keep it in `data/`, which git ignores. Never commit it. |
 | Speech and OCR | Run on your machine (mlx-whisper, Apple Vision). Nothing is uploaded. |
-| Note writing | A small Claude model in Claude Code reads transcript and caption text. That is the only step that sends reel text to a model. |
-| The notes site | Static HTML. It contacts Instagram only when you click a thumbnail to play the reel. |
-| Config | `~/.config/jq-tools/reel-runbooks/config.yaml`, created once, never rewritten. |
+| Note writing | A small Claude model in Claude Code reads transcript, on-screen text and caption. Outside the app, that is the only step that sends reel text to a model. |
+| The app | Listens on 127.0.0.1 only. It loads Instagram's player only when you press play on a post. |
+| App Update | Off until you name a program in `update_command`. The app holds no login; what that program does is yours to check. |
+| App AI | Runs only when you ask, through your own Claude Code with its tools off. Prompts send caption, comments, creator and any transcript. Folder suggestions send creator, type, the start of the caption and your folder names. "Make runbooks" and "Develop with AI" send what note writing sends; "Develop with AI" adds the comments. |
+| Config | `config.yaml` and `app.yaml` in `~/.config/jq-tools/reel-runbooks/`, created once, never rewritten. |
 
 ## Read this before running a command from a note
 

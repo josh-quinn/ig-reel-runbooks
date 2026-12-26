@@ -1,11 +1,15 @@
 import argparse
 import logging
+import os
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
+from . import app
 from .assemble import AssembleError, assemble_note
 from .brief import write_batches, write_briefs
 from .bundle import Reel
@@ -93,9 +97,28 @@ def cmd_assemble(args) -> int:
     return 1
 
 
+def cmd_app(args) -> int:
+    program = app.find()
+    if program is None:
+        print(f"the app is not installed; {app.INSTALL_HINT}", file=sys.stderr)
+        return 1
+    os.execv(program, [program, "serve"])  # Ctrl+C and the exit code are the app's own
+
+
 def cmd_import(args) -> int:
+    export = Path(args.export)
+    saved = export / "saved_posts.json" if export.is_dir() else export
     with Store(load_config().db_path) as store:
-        print(f"imported {import_export(store, args.export)}")
+        print(f"imported {import_export(store, saved)}", flush=True)
+    if args.reels_only:
+        return 0
+    program = app.find()
+    if program is None:
+        print(f"the posts were not imported into the app: it is not installed; {app.INSTALL_HINT}")
+    elif saved.name != "saved_posts.json":
+        print("the posts were not imported into the app: it reads an export folder with saved_posts.json")
+    else:
+        return subprocess.run([program, "import", str(saved.parent)]).returncode
     return 0
 
 
@@ -103,13 +126,20 @@ def _fetch(cfg, store, args) -> int:
     tools = Tools()
     summary = fetch_reels(cfg, store, args.count, args.sleep, ytdlp_download,
                           lambda reel, video: extract_reel(reel, video, cfg, tools), Clock(), ThreadPoolExecutor(max_workers=1),
-                          retry_unavailable=getattr(args, "retry_unavailable", False))
+                          retry_unavailable=getattr(args, "retry_unavailable", False), shortcodes=getattr(args, "shortcode", ()))
     return 3 if summary.rate_limited else 0
 
 
 def cmd_fetch(args) -> int:
+    if bool(args.shortcode) == (args.count is not None):
+        print("give either --count N or the shortcodes to fetch", file=sys.stderr)
+        return 2
     cfg = load_config()
     with Store(cfg.db_path) as store:
+        unknown = [code for code in args.shortcode if store.get_reel(code) is None]
+        if unknown:
+            print(f"not in the database: {', '.join(unknown)}; import them first", file=sys.stderr)
+            return 1
         return _fetch(cfg, store, args)
 
 
@@ -188,12 +218,6 @@ def cmd_doctor(args) -> int:
     return 0 if ok else 1
 
 
-def cmd_site(args) -> int:
-    cfg, result = _build((Section.SITE,))
-    print(f"site {cfg.kb_path / 'site' / 'index.html'} ({result.notes} notes)")
-    return 0
-
-
 def cmd_migrate(args) -> int:
     report = migrate(load_config(), datetime.now())
     if report.backup:
@@ -219,18 +243,19 @@ COMMANDS = {
     "extract": (cmd_extract, "transcribe and OCR the downloaded reels, store the text in the database", []),
     "brief": (cmd_brief, "write small writer brief files and batch files for extracted reels", ["shortcode..."]),
     "assemble": (cmd_assemble, "validate a writer's body file, store the note and mark the reel noted", ["shortcode", "body_file"]),
-    "import": (cmd_import, "record the reels in an Instagram export as saved in the database (no network)", ["export"]),
-    "fetch": (cmd_fetch, "download the N newest saved reels from the database (no login), extract, brief", []),
+    "app": (cmd_app, "start the app and print its address", []),
+    "import": (cmd_import, "import an Instagram export: its reels, and its posts and collections into the app (no network)", ["export"]),
+    "fetch": (cmd_fetch, "download the N newest saved reels, or the named ones, from the database (no login), extract, brief",
+              ["shortcode*"]),
     "fetch-export": (cmd_fetch_export, "import an Instagram export, then fetch the next N saved reels", ["export"]),
     "finish": (cmd_finish, "deprecated: assemble now records the reel as noted", ["shortcode"]),
-    "build": (cmd_build, "write notes, transcripts, thumbnails, index pages and the site from the database; only changed files", []),
+    "build": (cmd_build, "write notes, transcripts, thumbnails and index pages from the database; only changed files", []),
     "index": (cmd_index, "rebuild INDEX.md, by-tool/ and by-topic/ from the database", []),
     "search": (cmd_search, "ranked full-text search of the notes, with optional filters", ["words..."]),
     "check": (cmd_check, "fail if the database is damaged or the KB holds anything but notes, transcripts, index files and logs", []),
     "vocab": (cmd_vocab, "list allowed areas and types and the topics and tags already in the KB", []),
     "develop-prompt": (cmd_develop_prompt, "print the prompt that turns a note into a fuller runbook", ["shortcode"]),
     "doctor": (cmd_doctor, "check that the required tools are installed", []),
-    "site": (cmd_site, "write the static browsable site to <kb>/site", []),
     "migrate": (cmd_migrate, "one-time import of the old files (ledger, manifest, bundles, notes) into the database", []),
     "status": (cmd_status, "count reels in each status, from the database", []),
 }
@@ -239,18 +264,20 @@ COMMANDS = {
 FETCH_OPTIONS = [("--count", {"type": int, "required": True}), ("--sleep", {"type": float, "default": 20.0})]
 SEARCH_OPTIONS = [(f"--{name}", {}) for name in ("area", "topic", "type", "tag", "creator")] + [
     ("--from", {"dest": "date_from"}), ("--to", {"dest": "date_to"})]
-OPTIONS = {"search": SEARCH_OPTIONS, "fetch-export": FETCH_OPTIONS,
-           "fetch": FETCH_OPTIONS + [("--retry-unavailable", {"action": "store_true"})]}
+OPTIONS = {"search": SEARCH_OPTIONS, "import": [("--reels-only", {"action": "store_true"})], "fetch-export": FETCH_OPTIONS,
+           "fetch": [("--count", {"type": int}), FETCH_OPTIONS[1], ("--retry-unavailable", {"action": "store_true"})]}
 
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     parser = argparse.ArgumentParser(prog="reel-runbooks")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('ig-reel-runbooks')}")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, (run, help_text, positionals) in COMMANDS.items():
         command = sub.add_parser(name, help=help_text)
         for arg in positionals:
-            command.add_argument(arg.removesuffix("..."), nargs="?" if arg == "action" else "+" if arg.endswith("...") else None)
+            many = "+" if arg.endswith("...") else "*" if arg.endswith("*") else None
+            command.add_argument(arg.rstrip(".*"), nargs="?" if arg == "action" else many)
         for flag, kwargs in OPTIONS.get(name, []):
             command.add_argument(flag, **kwargs)
         command.set_defaults(run=run)

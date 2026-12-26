@@ -26,9 +26,14 @@ def cleanup_media(cfg: Config, shortcode: str) -> None:
         video.unlink()
 
 
-ALLOWED = ("notes/*.md", "transcripts/*.txt", "by-tool/*.md", "by-topic/*.md", "thumbs/*.jpg", "site/*.html", "logs/*", "INDEX.md", "reel-runbooks.db", "reel-runbooks.db.bak-*", "reel-runbooks.db-wal", "reel-runbooks.db-shm")
+ALLOWED = ("notes/*.md", "transcripts/*.txt", "by-tool/*.md", "by-topic/*.md", "thumbs/*.jpg", "logs/*", "INDEX.md", "reel-runbooks.db", "reel-runbooks.db.bak-*", "reel-runbooks.db-wal", "reel-runbooks.db-shm")
+# What the site of an older version was made of. It is no longer a view, and the tool does not delete what it no longer owns.
+OLD_SITE = ("site/*.html", "site/*.css", "site/*.js")
 
 
 def scan_kb(kb: Path) -> list[str]:
-    files = (p.relative_to(kb) for p in kb.rglob("*") if p.is_file())
-    return [f"unexpected file in KB: {p}" for p in sorted(files) if not any(p.match(pattern) for pattern in ALLOWED)]
+    files = sorted(p.relative_to(kb) for p in kb.rglob("*") if p.is_file())
+    site = [p for p in files if any(p.match(pattern) for pattern in OLD_SITE)]
+    problems = [f"unexpected file in KB: {p}" for p in files
+                if p not in site and not any(p.match(pattern) for pattern in ALLOWED)]
+    return problems + (["site/ was made by an older version and can be deleted"] if site else [])

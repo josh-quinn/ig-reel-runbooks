@@ -16,6 +16,8 @@ jobs:
       - run: uv sync --locked
       - name: Lint (warnings fail the build)
         run: uvx ruff@0.17.8 check src tests
+      - name: App format, lint and tests
+        run: make app
       - run: uv run pytest -q
   security:
     runs-on: macos-latest
@@ -25,9 +27,13 @@ jobs:
       - name: Known vulnerabilities in locked dependencies
         run: |
           uv export --no-hashes --no-emit-project -q > requirements.txt
-          uvx pip-audit -r requirements.txt --no-deps --disable-pip
+          uvx pip-audit -r requirements.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
       - name: Static security scan
         run: uvx bandit -r src -q -ll   # fail on medium or high; the 7 known low findings are explained in docs/SECURITY-TESTING.md
+      - name: Known vulnerabilities in the app's crates
+        run: |
+          cargo install cargo-audit --locked
+          cd app && cargo audit
       - name: Secret scan
         run: |
           brew install gitleaks

@@ -1,6 +1,25 @@
 # Changelog
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-26
+The command and the app are one product, Reel Runbooks.
+### Added
+- The app, in `app/`: saved posts and runbooks in folders, with search, prompts and updates. `reel-runbooks app` starts it.
+- `import` also brings posts and collections into the app, and takes a folder or `saved_posts.json`.
+- In the app, "Update" without an update program explains Instagram's export and imports the chosen files.
+- Light and dark, and a bordered (default) or plain style, under Appearance.
+- `--version` on both programs.
+### Fixed
+- Posts that only a collection lists are imported instead of being skipped without a word.
+- The collections of Instagram's own export are imported, with the posts that only they list.
+- The app's SQLite is upgraded for RUSTSEC-2026-0459.
+### Removed (breaking)
+- The generated site: the `site` command and `<kb>/site/`. Use `reel-runbooks app`, then delete `<kb>/site/`.
+- Node.js is no longer checked by `doctor`.
+### Changed (breaking)
+- If you ran the app on its own: move `~/.config/jq-tools/saved-organiser/config.yaml` to
+  `~/.config/jq-tools/reel-runbooks/app.yaml`, and start it with `reel-runbooks app`.
 ### Changed
 - Renamed the project to `ig-reel-runbooks`: the CLI is now `reel-runbooks`, the package `reel_runbooks`, and the config directory `~/.config/jq-tools/reel-runbooks/`. See ADR 0004.
 
@@ -13,10 +32,13 @@ First public release.
 - Git hooks for Conventional Commits and secret scanning, a `check` target, ADRs and this changelog.
 - Lint (ruff) in CI and `make check`, issue and pull request templates, and `docs/README.md`.
 ### Changed
-- `fetch` reads reels from the database, not from an export file.
+- `fetch` reads reels from the database, not from an export file. It also takes shortcodes, and resumes each from the step it stopped at.
 - The notes folder, transcripts, index pages and site are generated views.
+### Fixed
+- `import` repairs accents and emoji that an Instagram export writes as separate bytes.
 ### Removed
 - The `processed.json` ledger, the work manifest and the `regen` command.
 
-[Unreleased]: https://github.com/josh-quinn/ig-reel-runbooks/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/josh-quinn/ig-reel-runbooks/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/josh-quinn/ig-reel-runbooks/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/josh-quinn/ig-reel-runbooks/releases/tag/v0.1.0
