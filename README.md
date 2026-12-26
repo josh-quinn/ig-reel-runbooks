@@ -37,17 +37,17 @@ hunting for the repo is the part that never happens. `reel-runbooks` does that w
 | | |
 | --- | --- |
 | **A runbook per reel** | One tab per repo, tool or action, each with a time estimate, a first action, numbered steps, a check and gotchas. |
-| **Local and cheap** | Download, speech to text and OCR run on your Mac. Only note writing uses a small model, about 8k tokens per note. |
+| **Local and cheap** | Download, speech to text and OCR run on your Mac. Writing a note uses a small Claude model, about 8k tokens per note. In the app, Claude runs only when you ask. |
 | **Searchable** | Ranked full-text search by word, area, topic, type, tag, creator and saved date, from the terminal or the app. |
 | **Resumable** | Every reel has one status in one database. Re-run any step, import any export, nothing is done twice. |
-| **Private** | No Instagram login, no cookies, no write actions. Your notes and database stay on your machine. |
+| **Private** | No Instagram login, no cookies, no write actions. The database stays on your machine. The AI steps send a post's text to Claude through your own Claude Code, and playing a post loads Instagram's player. |
 | **Claude-ready** | Claude can search the notes and turn any runbook into a fuller one with `develop-prompt`. |
 
 Built and run against a real library of 255 saved reels.
 
 ## Quick start
 
-You need a Mac with Apple Silicon and [Homebrew](https://brew.sh). Claude Code is needed only to write the notes.
+You need a Mac with Apple Silicon and [Homebrew](https://brew.sh). Claude Code is needed only for the AI steps: writing notes, sorting posts and running prompts.
 
 ```sh
 git clone https://github.com/josh-quinn/ig-reel-runbooks.git reel-runbooks
@@ -90,7 +90,7 @@ New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step 
 | Rust | builds the app | `install.sh` (Homebrew), if you have none |
 | mlx-whisper | speech to text | `install.sh` (`uv tool`) |
 | ocrmac, pyyaml | OCR and config, Python packages | `uv` (see `pyproject.toml`) |
-| Claude Code (optional) | writes the notes | [claude.com/claude-code](https://claude.com/claude-code) |
+| Claude Code (optional) | writes notes, sorts posts, answers prompts | [claude.com/claude-code](https://claude.com/claude-code) |
 
 ## The app
 

@@ -38,8 +38,9 @@ transcribe, so use the Runbook prompt for them.
 **Playing.** "Play video" and "Swipe through" on the picture of an open post load Instagram's own player. Before that press
 the app loads nothing from Instagram.
 
-**AI.** Prompts and folder suggestions run your own Claude Code (`claude`) with every tool switched off, and send it the
-post's caption, comments and creator. Nothing moves until you apply a suggestion, and posts you placed yourself are
+**AI.** Prompts and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
+the post's caption, comments, creator and any transcript; a folder suggestion sends creator, type, the start of the caption and
+your folder names. Nothing moves until you apply a suggestion, and posts you placed yourself are
 skipped. Every folder change can be undone, the last 20 of them, with the Undo button or Cmd+Z. Importing clears that
 list.
 

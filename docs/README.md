@@ -21,7 +21,8 @@ architecture decisions in [adr/](adr/).
 
 ## Use it securely
 - The tool never logs in to Instagram, uses no cookies and performs no write actions.
-- Speech to text and OCR run on your machine. Only note writing sends reel text to a model, inside Claude Code.
+- Speech to text and OCR run on your machine. Writing notes and the app's AI buttons send post text to Claude, through
+  your own Claude Code.
 - Keep your Instagram export in `data/`, which git ignores. Never commit exports, notes, transcripts, videos or the database.
 - Read a command in a note before you run it. Notes are written from reels, and the tool checks their shape, not their truth.
 - Report a vulnerability privately as described in [SECURITY.md](../SECURITY.md). The scans run on the code are in

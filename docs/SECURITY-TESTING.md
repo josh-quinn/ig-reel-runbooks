@@ -37,7 +37,7 @@ The connector was still audited before use:
 
 - No penetration test and no fuzzing.
 - No CodeQL or other deep static analysis beyond bandit.
-- The app's JavaScript has no dependencies, so there is nothing to audit there, but it has only light automated tests.
+- The app's JavaScript has no dependencies, so there is nothing to audit there, but it has no automated tests. `make app` tests the Rust server behind it.
 - Behaviour of reels that try to steer the note-writing model. Notes are validated for shape only.
 - Windows and Linux. The tool needs an Apple Silicon Mac.
 
