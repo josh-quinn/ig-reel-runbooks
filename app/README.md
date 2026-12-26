@@ -43,6 +43,9 @@ post's caption, comments and creator. Nothing moves until you apply a suggestion
 skipped. Every folder change can be undone, the last 20 of them, with the Undo button or Cmd+Z. Importing clears that
 list.
 
+**Appearance.** The sun or moon in the header opens a choice of light or dark, and of the bordered style (the default) or a plain
+one. The browser remembers both.
+
 **Keys.** `/` search, `Esc` go back, close the panel or clear the selection, Shift-click select a range. Left and right switch
 the tabs of a runbook. In the folder list: up and down
 move, left and right close and open, `F2` rename.

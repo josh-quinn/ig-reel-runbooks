@@ -15,8 +15,8 @@ on the reels later, not to archive videos.
 - Cheap: local transcription and OCR, one small-model call per reel (about 1-2k tokens).
 - Fast: about 10-20 s per reel, unattended; 100 reels in roughly 30 minutes.
 - Claude can query the KB: `reel-runbooks search`, or the generated notes and index pages (optional read-only MCP later).
-- State is one SQLite database (`db_path`), the single source of truth. Notes, transcripts, thumbnails, index pages and
-  the site are views that `reel-runbooks build` regenerates; deleting them loses nothing. The old `processed.json` and
+- State is one SQLite database (`db_path`), the single source of truth. Notes, transcripts, thumbnails and index
+  pages are views that `reel-runbooks build` regenerates; deleting them loses nothing. The app reads and writes the same database. The old `processed.json` and
   manifest are no longer read; `reel-runbooks migrate` imports them once.
 
 ## Non-goals

@@ -25,7 +25,7 @@ The app shows your saved posts and runbooks, and files them in folders.
 
 <br>
 
-<a href="docs/architecture.html"><img src="docs/architecture.svg" alt="reel-runbooks architecture: Instagram export to one SQLite database, then generated notes and index" width="640"></a>
+<a href="docs/architecture.html"><img src="docs/architecture.svg" alt="Reel Runbooks architecture: the app and the command share one SQLite database, Claude writes drafts, and Assemble checks each runbook before it is stored" width="640"></a>
 
 </div>
 
@@ -74,6 +74,9 @@ reel-runbooks search docker
 reel-runbooks app
 ```
 
+Prefer to click? Start with step 6. **Update** at the foot of the sidebar takes the export files, and **Make runbooks** does
+steps 2 to 4 with your own Claude Code.
+
 New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step at a time, with a diagram.
 
 ### Requirements
@@ -99,8 +102,11 @@ New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step 
 
 What it does, its keys and its settings: [app/README.md](app/README.md).
 
-**What an official Instagram download gives the app.** It has no pictures, so posts show without them, and the app cannot
-read its collections yet, so they arrive unfiled.
+**Filing.** Drag posts into folders, or press **Organise with AI** for suggestions. Nothing moves until you apply them, and every
+folder change can be undone.
+
+**What Instagram's own export gives the app.** Your saved posts, with your collections as folders. It has no pictures, so posts
+show without them.
 
 ## How it works
 
@@ -111,9 +117,14 @@ flowchart LR
     C --> D(extract)
     D --> E(write notes)
     E --> F(assemble)
-    F --> G(build)
+    G(build)
     G --> H[notes, index]
-    B --> I[app]
+    B -- reels, posts --> J
+    A --> I[app]
+    I -- posts, folders --> J[(reel-runbooks.db)]
+    I -- Make runbooks --> C
+    F --> J
+    J --> G
 ```
 
 Every step reads and writes `reel-runbooks.db`. Fetch uses yt-dlp, extract uses ffmpeg, Whisper and Apple OCR, and the
@@ -171,7 +182,7 @@ Install once with `./scripts/install.sh`, then run `reel-runbooks <command>`: `c
 | `reel-runbooks app` | Start the app and print its address |
 | `reel-runbooks fetch` | Download and extract the newest `saved` reels (`--count N`), or the shortcodes you name, each from the step it stopped at |
 | `reel-runbooks assemble` | Validate a written note and store it |
-| `reel-runbooks build` | Write notes, index and site from the database |
+| `reel-runbooks build` | Write the notes and index pages from the database |
 | `reel-runbooks search` | Ranked full-text search with filters |
 | `reel-runbooks status` | Count of reels in each status |
 | `reel-runbooks check` | Database integrity and stray-file check |

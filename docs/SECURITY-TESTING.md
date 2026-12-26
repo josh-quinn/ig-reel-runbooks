@@ -16,7 +16,7 @@ Run on 2026-12-18 against the code in this repository. Results describe that day
 | Unit and end-to-end tests | `pytest`, 206 tests | Pass. They use fixtures and fakes, no network and no Instagram. They never touch your real config or notes folder. |
 
 After the move to a database, the tests, `bandit`, `pip-audit` (locked packages) and `gitleaks` were re-run. The `detect-secrets`, licence and `mlx-whisper` environment rows are from the earlier run.
-| Site output escaping | `pytest` | Note text containing `<script>` is escaped on every page. |
+| Output escaping of the generated site (removed in 1.0.0) | `pytest` | Note text containing `<script>` was escaped on every page. The app that replaced it never builds HTML from text, and its Content-Security-Policy allows only its own scripts. |
 
 `yt-dlp` and `ffmpeg` are installed from Homebrew, not scanned here. `mlx-whisper` is installed
 with `uv tool`. Their licences (yt-dlp: Unlicense, mlx-whisper: MIT) come from their upstream
@@ -37,7 +37,7 @@ The connector was still audited before use:
 
 - No penetration test and no fuzzing.
 - No CodeQL or other deep static analysis beyond bandit.
-- The site JavaScript has no dependencies, so there is nothing to audit there, but it has only light automated tests.
+- The app's JavaScript has no dependencies, so there is nothing to audit there, but it has only light automated tests.
 - Behaviour of reels that try to steer the note-writing model. Notes are validated for shape only.
 - Windows and Linux. The tool needs an Apple Silicon Mac.
 

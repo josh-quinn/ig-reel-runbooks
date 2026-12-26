@@ -45,7 +45,12 @@ You save a reel. It becomes a mini runbook: what the reel shows, then tabs with 
 
 ## Add new reels (about 25 minutes for 25 reels, mostly waiting)
 
-You need a fresh Instagram data export, because the Instagram login is blocked by CAPTCHA.
+You need a fresh Instagram data export, because the tool never logs in.
+
+**In the app:** press **Update** at the foot of the sidebar and follow the steps it shows. Then open **Runbooks** and press
+**Make runbooks**.
+
+**In the terminal:**
 
 1. In Instagram, download your data as JSON. Unzip it.
 2. Run, with your own path and a count:

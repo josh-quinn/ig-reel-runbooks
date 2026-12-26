@@ -14,7 +14,7 @@ Project rules:
   from inference.
 - Tests use `tmp_path` and fakes. No test touches the real `~/.config`, the real notes folder or database,
   the network or Instagram. `TOOLS_CONFIG` redirects the config root.
-- All state lives in the SQLite database. Notes, transcripts, index pages and the site are generated views.
+- All state lives in the SQLite database. Notes, transcripts and index pages are generated views; the app reads and writes the database.
 - Config lives in `~/.config/jq-tools/reel-runbooks/`. It is created once and never rewritten.
 - No Instagram login, cookies, CAPTCHA bypass or write actions.
 - Never commit Instagram exports, notes, transcripts, videos, databases, cookies or sessions.
