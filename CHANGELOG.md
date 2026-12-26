@@ -1,6 +1,8 @@
 # Changelog
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
+### Added
+- The app has its own icon in the browser tab.
 
 ## [1.0.0] - 2026-12-26
 The command and the app are one product, Reel Runbooks.
