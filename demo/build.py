@@ -17,20 +17,40 @@ import time
 import urllib.request
 from pathlib import Path
 
+import yaml
+
+from reel_runbooks.config import config_dir
+
 DEMO = Path(__file__).parent
 WEB = DEMO.parent / "app" / "web"
 SITE = DEMO / "site"
 DB = Path(os.environ.get("DEMO_DB", "~/development/reel-kb/reel-runbooks.db")).expanduser()
 PICTURES = Path(os.environ.get("DEMO_PICTURES", "~/development/saved-organiser-data/pictures")).expanduser()
 PORT = 8796
-# Folder of the library: how many of its newest videos go into the demo. Code ones must have a runbook.
-FOLDERS = {"Code": 9, "Art": 4, "Music": 4, "Outdoors": 4, "Food": 4}
+DEFAULTS = """\
+# Folders of the library: how many of the newest videos in each go into the demo.
+# Code has to be among them, and its videos must have a runbook.
+Code: 9
+Art: 4
+Music: 4
+Outdoors: 4
+Food: 4
+"""
+
+
+def folders() -> dict[str, int]:
+    """The owner's folder names stay in the owner's config, out of git."""
+    file = config_dir() / "demo.yaml"
+    if not file.exists():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(DEFAULTS)
+    return yaml.safe_load(file.read_text())
 
 
 def choose(db: sqlite3.Connection) -> dict[str, list[tuple[int, str]]]:
     chosen: dict[str, list[tuple[int, str]]] = {}
     taken: set[int] = set()
-    for folder, count in FOLDERS.items():
+    for folder, count in folders().items():
         noted = "AND p.shortcode IN (SELECT shortcode FROM reels WHERE status = 'noted')" if folder == "Code" else ""
         rows = db.execute(
             "SELECT p.id, p.shortcode FROM posts p JOIN membership m ON m.post_id = p.id JOIN groups g ON g.id = m.group_id "

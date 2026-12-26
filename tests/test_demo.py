@@ -36,6 +36,14 @@ def test_new_pages_leave_the_posts_and_pictures_alone(tmp_path):
     assert (tmp_path / "data.js").read_text() == "posts"
 
 
+def test_the_folder_names_come_from_the_owners_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOOLS_CONFIG", str(tmp_path))
+    assert build.folders()["Code"] == 9
+    file = tmp_path / "reel-runbooks" / "demo.yaml"
+    file.write_text("Code: 5\nMade up: 2\n")
+    assert build.folders() == {"Code": 5, "Made up": 2}
+
+
 def test_the_demo_forgets_the_last_visit_and_nothing_else():
     app = (ROOT / "app" / "web" / "app.js").read_text()
     mock = (ROOT / "demo" / "mock.js").read_text()
