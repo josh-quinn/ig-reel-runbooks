@@ -60,4 +60,4 @@ Each group ends in a working app, with `make check` passing and its own commits.
 - [x] 8.1 Leave no post directly in a top-level folder that has folders inside; tests for one folder, the whole tree, an answer that ignores it, a deeper folder and an unticked post
 - [x] 8.2 File posts only into folders that may hold them, and let new posts wait until they have such a place; tests
 - [x] 8.3 Keep the number visible beside the button for actions; check selected, hovered, focused and long names in the browser
-- [ ] 8.4 Organize one top-level folder with loose posts on a copy with the real Claude; report how many posts are left in it
+- [x] 8.4 Organize one top-level folder with loose posts on a copy with the real Claude; report how many posts are left in it
