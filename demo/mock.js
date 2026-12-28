@@ -82,7 +82,7 @@
       state.status.organising = null;
       state.proposals = unsorted.map((p) => {
         const into = groups.find((g) => g.id === home.get(p.id));
-        return { id: state.nextId++, post: p.id, into: into.id, creator: p.creator, caption: p.caption, change: `Add to ${into.name}` };
+        return { id: state.nextId++, post: p.id, from: null, into: into.name, creator: p.creator, caption: p.caption, change: `Unsorted → ${into.name}` };
       });
       if (!unsorted.length) state.status.organise_message = "Everything is already in a folder.";
     });
@@ -143,22 +143,33 @@
       return { ...data.runbook[id], results: (state.results[id] ?? []).filter((r) => r.label === "Fuller runbook") };
     }
     if (path === "/api/ai") {
-      return structuredClone({ status: state.status, making: state.making, proposals: state.proposals, presets: data.ai.presets,
+      return structuredClone({ status: state.status, making: state.making, proposals: state.proposals, plans: {}, presets: data.ai.presets,
         updating: data.ai.updating, updated: { any: null, full: null }, update_unavailable: "demo",
         settings_file: "~/.config/jq-tools/reel-runbooks/app.yaml" });
     }
     if (path === "/api/import") return upload();
     if (path === "/api/organise") return organise() ?? {};
+    // The dialog asks how large a tidy would be. Planning one is left to the app.
+    if (path === "/api/tidy" && body === undefined && query.get("part") === "size") {
+      return { folders: state.groups.length, posts: state.here.size, at_most: 2 + Math.ceil(state.here.size / 40) };
+    }
     if (path === "/api/stop") { state.status.organising = null; state.status.prompts = []; return {}; }
     if (path === "/api/prompt") return prompt(body) ?? {};
     if (path === "/api/make/plan") return { plan: { reels: body.posts, made: 0, skipped: 0, unavailable: 0, others: [] }, missing: [] };
     if (path === "/api/make") return make(body.posts) ?? {};
     if (path === "/api/make/stop") { state.making.queue = []; return {}; }
+    if (path === "/api/proposals" && body.action === "restore") {
+      state.proposals = body.suggestions.map(({ post, from, into }) => {
+        const { creator, caption } = all.get(post);
+        return { id: state.nextId++, post, from, into, creator, caption, change: `Unsorted → ${into}` };
+      });
+      return {};
+    }
     if (path === "/api/proposals") {
       const chosen = state.proposals.filter((p) => body.ids.includes(p.id));
       if (body.action === "apply") {
         remember("Apply AI suggestions");
-        for (const p of chosen) state.here.set(p.post, [p.into]);
+        for (const p of chosen) state.here.set(p.post, [named(p.into)]);
       }
       state.proposals = state.proposals.filter((p) => !body.ids.includes(p.id));
       state.reviewed = true;

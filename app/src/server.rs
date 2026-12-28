@@ -14,6 +14,7 @@ const RUNBOOKS: &str = include_str!("../web/runbooks.js");
 const MAKING: &str = include_str!("../web/making.js");
 const UPDATING: &str = include_str!("../web/updating.js");
 const PLAYER: &str = include_str!("../web/player.js");
+const TIDY: &str = include_str!("../web/tidy.js");
 const STYLE: &str = include_str!("../web/app.css");
 const ICONS: &str = include_str!("../web/icons.js");
 const INTER: &[u8] = include_bytes!("../web/fonts/Inter.ttf");
@@ -111,8 +112,23 @@ struct Organise {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 enum Review {
-    Apply { ids: Vec<i64> },
-    Dismiss { ids: Vec<i64> },
+    Apply {
+        ids: Vec<i64>,
+    },
+    Dismiss {
+        ids: Vec<i64>,
+    },
+    /// Brings back dismissed suggestions.
+    Restore {
+        suggestions: Vec<Suggestion>,
+    },
+}
+
+#[derive(Deserialize)]
+struct Suggestion {
+    post: i64,
+    from: Option<i64>,
+    into: String,
 }
 
 #[derive(Deserialize)]
@@ -263,6 +279,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("GET", "/making.js") => Ok(reply(200, "text/javascript; charset=utf-8", MAKING)),
         ("GET", "/updating.js") => Ok(reply(200, "text/javascript; charset=utf-8", UPDATING)),
         ("GET", "/player.js") => Ok(reply(200, "text/javascript; charset=utf-8", PLAYER)),
+        ("GET", "/tidy.js") => Ok(reply(200, "text/javascript; charset=utf-8", TIDY)),
         ("GET", "/app.css") => Ok(reply(200, "text/css; charset=utf-8", STYLE)),
         ("GET", "/icons.js") => Ok(reply(200, "text/javascript; charset=utf-8", ICONS)),
         ("GET", "/fonts/Inter.ttf") => Ok(reply(200, "font/ttf", INTER)),
@@ -487,6 +504,12 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             Review::Apply { ids } => ok(json!({"changed": db.apply(&ids)?})),
             Review::Dismiss { ids } => {
                 db.dismiss(&ids)?;
+                ok(json!({}))
+            }
+            Review::Restore { suggestions } => {
+                for s in suggestions {
+                    db.suggest(s.post, s.from, &s.into)?;
+                }
                 ok(json!({}))
             }
         },
@@ -716,6 +739,41 @@ mod tests {
             (&json!("Tidied the folders of posts"), &json!([]))
         );
         assert_eq!(send("GET", "/api/tidy?section=runbooks", "").0, 400);
+    }
+
+    #[test]
+    fn dismissed_suggestions_can_come_back() {
+        let dir = test_dir("server-restore");
+        sample::write(&dir.join("export")).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        import::run(&mut db, &dir.join("export")).unwrap();
+        let worker = worker(&dir);
+        db.suggest(12, None, "Food").unwrap();
+        let mut send = |method: &str, url: &str, body: &str| -> serde_json::Value {
+            let own = Some("http://127.0.0.1:8737");
+            let got = handle(&mut db, &worker, 8737, &request(method, url, own, body));
+            assert_eq!(got.status, 200);
+            serde_json::from_slice(&got.body).unwrap()
+        };
+        let before = send("GET", "/api/ai", "")["proposals"].clone();
+        let one = &before[0];
+        assert_eq!((&one["from"], &one["into"]), (&json!(null), &json!("Food")));
+        send(
+            "POST",
+            "/api/proposals",
+            &json!({"action": "dismiss", "ids": [one["id"]]}).to_string(),
+        );
+        assert_eq!(send("GET", "/api/ai", "")["proposals"], json!([]));
+        let suggestions = json!([{"post": one["post"], "from": one["from"], "into": one["into"]}]);
+        send(
+            "POST",
+            "/api/proposals",
+            &json!({"action": "restore", "suggestions": suggestions}).to_string(),
+        );
+        assert_eq!(
+            send("GET", "/api/ai", "")["proposals"][0]["change"],
+            one["change"]
+        );
     }
 
     #[test]

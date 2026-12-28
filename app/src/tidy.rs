@@ -699,7 +699,7 @@ impl Db {
                 to: to?,
                 by_owner: by == "owner",
                 creator: known.creator.clone(),
-                caption: known.caption.clone(),
+                caption: known.caption.chars().take(200).collect(),
             })
         };
         Ok(View {

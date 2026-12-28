@@ -187,6 +187,9 @@ pub struct Proposal {
     pub creator: String,
     pub caption: String,
     pub change: String,
+    pub from: Option<i64>,
+    /// The path of the folder it would go to.
+    pub into: String,
 }
 
 /// Everything a grouping edit can change, as it was before the edit.
@@ -805,11 +808,11 @@ impl Db {
         let paths = paths(&self.conn, Section::Posts)?;
         rows(&self.conn, sql, |r| {
             let from: Option<i64> = r.get(4)?;
-            let from = from.and_then(|id| paths.get(&id).cloned());
+            let name = from.and_then(|id| paths.get(&id).cloned());
             let into: String = r.get(5)?;
             let groups: i64 = r.get(6)?;
-            let change = match from {
-                Some(from) => format!("{from} → {into}"),
+            let change = match name {
+                Some(name) => format!("{name} → {into}"),
                 None if groups == 0 => format!("Unsorted → {into}"),
                 None => format!("Add folder: {into}"),
             };
@@ -819,6 +822,8 @@ impl Db {
                 creator: r.get(2)?,
                 caption: r.get(3)?,
                 change,
+                from,
+                into,
             })
         })
     }

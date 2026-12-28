@@ -74,9 +74,13 @@
         : { id: "review", chapter: 1, title: "The suggestions are ready", text: "Look at them before anything moves.", target: () => $("#suggestions .soft"), go: "Review" };
     }
     if (!mock.reviewed) {
+      const unsorted = () => [...document.querySelectorAll("dialog .option")].find((option) => option.textContent.startsWith("File unsorted posts"));
+      if (dialog && !unsorted()?.querySelector("input").checked) {
+        return { id: "choose", chapter: 1, title: "Choose what to sort", text: "The app can also tidy the whole folder tree. The demo files the loose posts.", target: unsorted, go: "File unsorted posts" };
+      }
       return dialog
-        ? { id: "suggest", chapter: 1, title: "Choose what to sort", text: "Unsorted posts is already picked.", target: confirmButton, go: "Suggest changes" }
-        : { id: "organise", chapter: 1, title: `Sort ${count(loose(), "loose post")}`, text: "Claude reads each post and suggests a folder. Nothing moves until you agree.", target: () => $("#organise"), go: "Organise with AI" };
+        ? { id: "suggest", chapter: 1, title: "Ask for suggestions", text: "Claude picks from the folders you have.", target: confirmButton, go: "Ask Claude" }
+        : { id: "organise", chapter: 1, title: `Sort ${count(loose(), "loose post")}`, text: "Claude reads each post and suggests a folder. Nothing moves until you agree.", target: () => $("#organise"), go: "Tidy folders" };
     }
     if (!seen.has("sorted")) {
       const left = loose();
@@ -187,7 +191,7 @@
     const found = [next.target?.()].flat().filter((e) => e?.isConnected);
     // The app draws a moment after the demo's data changes. Until then the last card stays.
     if (next.target && !found.length && next.id !== now.id) return;
-    // Some states last for one frame, such as finished suggestions before the app opens them. Those get no card.
+    // Some states last for one frame, such as a dialog that is being replaced. Those get no card.
     if (next.id !== coming.id) coming = { id: next.id, since: performance.now() };
     if (next.id !== now.id && now.id && performance.now() - coming.since < 120) return;
     now = next;

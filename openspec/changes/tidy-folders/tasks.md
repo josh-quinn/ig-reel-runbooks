@@ -27,14 +27,14 @@ Each group ends in a working app, with `make check` passing and its own commits.
 
 ## 4. Screens
 
-- [ ] 4.1 Start dialog with two choices, upper bound of requests and note; check wording and focus in the browser
-- [ ] 4.2 Sidebar row for progress, ready, failure and new posts to sort, announced as status; check that typing keeps its focus when a plan is ready
-- [ ] 4.3 Review with both trees, summary, ticks, names and marks; check with 400 posts and 52 folders in light, dark, plain and bordered
+- [x] 4.1 Start dialog with two choices, upper bound of requests and note; check wording and focus in the browser
+- [x] 4.2 Sidebar row for progress, ready, failure and new posts to sort, announced as status; check that typing keeps its focus when a plan is ready
+- [x] 4.3 Review with both trees, summary, ticks, names and marks; check with 400 posts and 52 folders in light, dark, plain and bordered
 - [ ] 4.4 Keyboard and roles of the trees; check that Apply is under 10 Tab presses away, Enter after opening does nothing, and run VoiceOver once
-- [ ] 4.5 Narrow window and 200% zoom without sideways scrolling; check at 1240, 860 and 400px
-- [ ] 4.6 Undo in the sidebar and "Bring back" after discarding; check after a reload
-- [ ] 4.7 Group the review of filed posts by folder; check with 80 suggestions
-- [ ] 4.8 Update `DESIGN.md`, `app/README.md` and the changelog; check that no text says "group" where it means folder
+- [x] 4.5 Narrow window and 200% zoom without sideways scrolling; check at 1240, 860 and 400px
+- [x] 4.6 Undo in the sidebar and "Bring back" after discarding; check after a reload
+- [x] 4.7 Group the review of filed posts by folder; check with 80 suggestions
+- [x] 4.8 Update `DESIGN.md`, `app/README.md` and the changelog; check that no text says "group" where it means folder
 
 ## 5. Runbooks
 

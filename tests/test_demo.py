@@ -59,3 +59,12 @@ def test_the_stand_in_answers_every_fixed_route_of_the_pages():
     # The program behind Update never runs in the demo: the dialog with the export takes its place.
     asked = set(re.findall(r'"(/api/[a-z/]+)', pages)) - {"/api/update", "/api/update/stop"}
     assert {route for route in asked if f'"{route}"' not in mock} == set()
+
+
+def test_the_tour_names_the_buttons_as_the_app_does():
+    pages = "".join(path.read_text() for path in (ROOT / "app" / "web").glob("*.js"))
+    tour = (ROOT / "demo" / "tour.js").read_text()
+    for name in ("Tidy folders", "File unsorted posts", "Ask Claude"):
+        assert f'"{name}"' in pages
+        assert f'"{name}"' in tour
+    assert "Organise with AI" not in tour

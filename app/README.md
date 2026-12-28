@@ -39,11 +39,20 @@ transcribe, so use the Runbook prompt for them.
 **Playing.** "Play video" and "Swipe through" on the picture of an open post load Instagram's own player. Before that press
 the app loads nothing from Instagram.
 
-**AI.** Prompts and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
-the post's caption, comments, creator and any transcript; a folder suggestion sends creator, type, the start of the caption and
-your folder names. Nothing moves until you apply a suggestion, also for
-posts you placed yourself. Every folder change can be undone, the last 20 of them, with the Undo button or Cmd+Z. Importing keeps
-that list: undoing an older change leaves the imported posts in place.
+**Tidying.** "Tidy folders" asks Claude for a clearer folder tree: broader folders, merged duplicates, large folders split and no
+empty ones. The review shows the folders now and after. Untick what should stay as it is, and double-click a planned folder or press
+F2 to rename it. Your choices are kept until you apply or discard the plan. A run that stops early, for example at a usage limit,
+continues with what is missing. Before applying, the app copies the database to a file ending in `.before-tidy`, which the next tidy
+replaces. The same dialog files unsorted, selected or new posts into the folders you have. New posts of a folder that has
+folders inside it wait there until you sort them.
+
+**AI.** Prompts, plans and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
+the post's caption, comments, creator and any transcript. A plan sends each folder's name, number of posts, common hashtags and a few
+captions, and for folders that it splits also the creator, hashtags and start of the caption of each post. A folder suggestion sends
+creator, type, the start of the caption and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
+
+**Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
+Importing keeps that list: undoing an older change leaves the imported posts in place.
 
 **Appearance.** The sun or moon in the header opens a choice of light or dark, and of the bordered style (the default) or a plain
 one. The browser remembers both.
