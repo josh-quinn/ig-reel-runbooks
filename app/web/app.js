@@ -467,7 +467,7 @@ function setClosed(id, closed) {
 function folderItem(group) {
   const children = childrenOf(group.id);
   const renaming = state.renaming?.id === group.id;
-  const row = h("div", { className: "folder", "data-id": group.id, draggable: !renaming },
+  const row = h("div", { className: "folder", "data-id": group.id, draggable: !renaming, style: `--digits: ${String(group.count).length}` },
     children.length ? h("button", {
       className: "twist", "data-key": `twist ${group.id}`, ariaLabel: `Folders in ${group.name}`, ariaExpanded: String(!state.closed.has(group.id)),
       onclick: () => setClosed(group.id, !state.closed.has(group.id)),

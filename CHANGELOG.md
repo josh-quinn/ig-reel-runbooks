@@ -16,6 +16,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - AI also suggests folders for posts that you placed by hand, and only folders that exist.
 - "All posts" and "Unsorted" are on the same level as the top-level folders.
 ### Fixed
+- The number of posts of a selected folder stays visible, and the "..." button beside it can be seen.
 - An error from Claude stays in the sidebar with a way to continue, instead of disappearing.
 - A collection renamed on Instagram no longer comes back as a second folder when Instagram's own export is imported.
 - Importing posts or filing new runbooks no longer clears the list of changes that Undo can take back.
