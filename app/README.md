@@ -41,7 +41,7 @@ transcribe, so use the Runbook prompt for them.
 the app loads nothing from Instagram.
 
 **Tidying.** "Tidy folders" asks Claude for a clearer folder tree: broader folders, merged duplicates, large folders split and no
-empty ones. The review shows the folders now and after. Untick what should stay as it is, and double-click a planned folder or press
+empty ones. A top-level folder that has folders inside it ends up with no posts of its own. The review shows the folders now and after. Untick what should stay as it is, and double-click a planned folder or press
 F2 to rename it. Your choices are kept until you apply or discard the plan. A run that stops early, for example at a usage limit,
 continues with what is missing. Before applying, the app copies the database to a file ending in `.before-tidy`, which the next tidy
 replaces. Runbooks have the same button for their own folders, and new runbooks follow the tidied ones.

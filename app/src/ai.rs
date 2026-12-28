@@ -1,6 +1,6 @@
 //! Runs Claude Code with no tools: on one post, on batches of posts to suggest folders, or to plan the folder tree.
 
-use crate::db::{Post, Section};
+use crate::db::{Group, Post, Section};
 use crate::making::Maker;
 use crate::planning::{self, BATCH, Root};
 use crate::tidy::{self, State as PlanState};
@@ -249,10 +249,8 @@ impl Worker {
             .tidy_plan(section)?
             .ok_or("There is no plan to continue.")?;
         let all = tidy::present(&db.conn, section)?;
-        let root = stored.within.map(|id| Root {
-            id,
-            levels: tidy::levels(&all, stored.within),
-        });
+        let levels = tidy::levels(&all, stored.within);
+        let root = stored.within.map(|id| Root { id, levels });
         let now = tidy::only(all, stored.within)?;
         if now.is_empty() {
             return Err("There are no folders to tidy.".into());
@@ -283,7 +281,14 @@ impl Worker {
                     total,
                 });
             }
-            sorted.extend(planning::sort(&ask, &plan, batch, &posts, &stored.note)?);
+            sorted.extend(planning::sort(
+                &ask,
+                &plan,
+                batch,
+                &posts,
+                &stored.note,
+                levels,
+            )?);
             db.save_sorted(section, &sorted)?;
         }
         Ok(())
@@ -379,7 +384,17 @@ impl Worker {
             );
         }
         let total = posts.len().div_ceil(BATCH);
-        let allowed: Vec<&str> = groups.iter().map(|g| g.path.as_str()).collect();
+        // A top-level folder that has folders inside it holds no posts itself.
+        let holds_folders =
+            |g: &Group| g.parent.is_none() && groups.iter().any(|c| c.parent == Some(g.id));
+        let (closed, open): (Vec<&Group>, Vec<&Group>) =
+            groups.iter().partition(|g| holds_folders(g));
+        let allowed: Vec<&str> = open.iter().map(|g| g.path.as_str()).collect();
+        let waits = |post: &Post| {
+            post.groups
+                .iter()
+                .any(|g| closed.iter().any(|c| c.id == *g))
+        };
         let mut found = 0;
         for (number, batch) in posts.chunks(BATCH).enumerate() {
             self.progress(number, total);
@@ -389,7 +404,8 @@ impl Worker {
                 &json!({
                     "task": "For each post choose the best folder from `allowed`. Use `move` when it belongs there \
                              instead of where it is, `add` when it belongs in both, `keep` when nothing should change \
-                             or no folder fits.",
+                             or no folder fits. A post in a folder that is not in `allowed` has to move to the one that \
+                             fits best.",
                     "owner_note": note,
                     "allowed": allowed,
                     "posts": batch.iter().map(|p| {
@@ -411,7 +427,9 @@ impl Worker {
                     continue;
                 };
                 if choice.action == "keep" {
-                    kept.push(post.id);
+                    if !waits(post) {
+                        kept.push(post.id);
+                    }
                     continue;
                 }
                 let Some(name) = allowed.iter().find(|a| same(a, &choice.group)) else {
@@ -789,9 +807,10 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
         }
         let folders: Vec<Value> = groups
             .iter()
-            .map(|g| json!({"id": g.id, "to": "life", "sort": if g.id == food.id { json!(["soup"]) } else { json!([]) }}))
+            .map(|g| json!({"id": g.id, "to": if g.id == food.id { "life" } else { "rest" }, "sort": if g.id == food.id { json!(["soup"]) } else { json!([]) }}))
             .collect();
-        let tree = json!([{"key": "life", "name": "Life", "parent": null}, {"key": "soup", "name": "Soup", "parent": "life"}]);
+        let tree = json!([{"key": "life", "name": "Life", "parent": null}, {"key": "soup", "name": "Soup", "parent": "life"},
+                          {"key": "rest", "name": "Rest", "parent": "life"}]);
         let plan = json!({"structured_output": {"tree": tree, "folders": folders}});
         std::fs::write(dir.join("plan"), plan.to_string()).unwrap();
         (config, db, worker, dir)
@@ -865,8 +884,8 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
         db.tidy(Section::Posts).unwrap();
         let groups = db.groups(Section::Posts).unwrap();
         let found: Vec<(&str, i64)> = groups.iter().map(|g| (g.path.as_str(), g.count)).collect();
-        assert_eq!(found[1], ("Life / Soup", 5));
-        assert_eq!(found.len(), 2);
+        assert_eq!(found[2], ("Life / Soup", 5));
+        assert_eq!(found.len(), 3);
     }
 
     #[test]
@@ -953,11 +972,13 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
     #[test]
     fn new_posts_that_ai_looked_at_are_no_longer_new() {
         // Post 1 stays, 2 moves, 3 is added to a second folder, and 4 gets no answer.
-        let script = r#"echo '{"structured_output":{"posts":[{"id":1,"action":"keep","group":""},{"id":2,"action":"move","group":"Code / Git"},{"id":3,"action":"add","group":"Food"}]}}'"#;
+        let script = r#"echo '{"structured_output":{"posts":[{"id":1,"action":"keep","group":""},{"id":2,"action":"move","group":"Work / Code / Git"},{"id":3,"action":"add","group":"Food"}]}}'"#;
         let (_, mut db, worker, _) = setup("ai-new", script);
         let groups = db.groups(Section::Posts).unwrap();
         let code = groups.iter().find(|g| g.name == "Code").unwrap().id;
         db.create_group("Git", Some(code), Section::Posts).unwrap();
+        let work = db.create_group("Work", None, Section::Posts).unwrap();
+        db.move_group(code, Some(work)).unwrap();
         db.place(&[1, 2, 3, 4], &[code], &[], true).unwrap();
         let sql = "UPDATE membership SET placed_by = 'new' WHERE post_id < 5";
         db.conn.execute(sql, []).unwrap();
@@ -970,6 +991,28 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
         let ids: Vec<i64> = db.proposals().unwrap().iter().map(|p| p.id).collect();
         assert_eq!(db.apply(&ids).unwrap(), 2);
         assert_eq!(db.new_posts().unwrap(), [4]);
+    }
+
+    #[test]
+    fn posts_are_not_filed_into_a_top_level_folder_that_has_folders_inside() {
+        // Post 1 would stay in Code, 2 would go to Code, 3 goes on to Git.
+        let script = r#"echo '{"structured_output":{"posts":[{"id":1,"action":"keep","group":""},{"id":2,"action":"move","group":"Code"},{"id":3,"action":"move","group":"Code / Git"}]}}'"#;
+        let (_, mut db, worker, dir) = setup("ai-closed", script);
+        let groups = db.groups(Section::Posts).unwrap();
+        let code = groups.iter().find(|g| g.name == "Code").unwrap().id;
+        db.create_group("Git", Some(code), Section::Posts).unwrap();
+        db.place(&[1, 2, 3], &[code], &[], true).unwrap();
+        let sql = "UPDATE membership SET placed_by = 'new' WHERE post_id < 4";
+        db.conn.execute(sql, []).unwrap();
+        let (posts, note) = (vec![1, 2, 3], String::new());
+        worker.add(Job::Organise { posts, note }).unwrap();
+        assert_eq!(finish(&worker).organise_message, None);
+        let input = std::fs::read_to_string(dir.join("input")).unwrap();
+        assert!(input.contains(r#""Code / Git""#) && !input.contains(r#""Code","#));
+        let found = db.proposals().unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].change, "Code → Code / Git");
+        assert_eq!(db.new_posts().unwrap(), [1, 2]);
     }
 
     #[test]
