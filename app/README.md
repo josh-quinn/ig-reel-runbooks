@@ -8,8 +8,9 @@ reel-runbooks app                                   # then open http://127.0.0.1
 ```
 
 No export yet? `reel-runbooks-app sample /tmp/sample-export` writes made-up posts to import.
-Importing again adds new posts and keeps your own folders, names, icons and order. A collection that you renamed or moved
-here is still recognised.
+Importing again adds new posts and keeps your own folders, names, icons and order. A collection is still recognised after you rename,
+move or merge its folder here, or rename it on Instagram. Only posts without a folder are filed, so a post stays where you put it
+([ADR 11](../docs/adr/0011-let-instagram-bring-posts-and-the-app-place-them.md)).
 
 **Updating.** "Update" at the foot of the sidebar fetches new saves and changed collections from Instagram. It stops at the first
 saves it knows. The "..." button beside it offers a full check, which also finds posts that you swapped between collections.

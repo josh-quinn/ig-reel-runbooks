@@ -4,11 +4,11 @@ Each group ends in a working app, with `make check` passing and its own commits.
 
 ## 1. Imports that respect the tree
 
-- [ ] 1.1 File only posts without a folder; tests run the same new posts through both export formats and compare the folders
-- [ ] 1.2 Recognise a renamed collection without an id; tests for a rename, a look-alike, a tie, and a source that still lists the old name
-- [ ] 1.3 Make a folder for a new collection only when a post goes into it; test with a collection of filed posts
+- [x] 1.1 File only posts without a folder; tests run the same new posts through both export formats and compare the folders
+- [x] 1.2 Recognise a renamed collection without an id; tests for a rename, a look-alike, a tie, and a source that still lists the old name
+- [x] 1.3 Make a folder for a new collection only when a post goes into it; test with a collection of filed posts
 - [ ] 1.4 Add an import to the stored undo steps; test that undoing after an import equals importing after the undo, also with a reused folder id
-- [ ] 1.5 Write ADR 11 and its index entry, update ADR 9 where it describes placements, README and changelog; `openspec validate --strict` passes
+- [x] 1.5 Write ADR 11, which refers to ADR 9, and its index entry, README and changelog; `openspec validate --strict` passes
 
 ## 2. Plan and apply without AI
 

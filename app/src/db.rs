@@ -4,7 +4,7 @@ use rusqlite::{
     params_from_iter,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
@@ -220,6 +220,13 @@ fn waiting(conn: &Connection) -> Result<Vec<Waiting>> {
 }
 
 const UNDO_STEPS: i64 = 20;
+
+/// The posts that are in a folder of posts.
+pub fn filed(conn: &Connection) -> Result<HashSet<i64>> {
+    Ok(rows(conn, IN_POST_FOLDERS, |r| r.get(0))?
+        .into_iter()
+        .collect())
+}
 
 #[derive(Default)]
 pub struct Filter<'a> {

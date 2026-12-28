@@ -1,9 +1,9 @@
 //! The only module that knows the export folder's layout.
 
-use crate::{Result, db::Db};
+use crate::{Result, db, db::Db};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, PartialEq)]
@@ -73,6 +73,7 @@ fn bring_in(
     let pictures = db.pictures.clone();
     let tx = db.conn.transaction()?;
     let mut ids = HashMap::new();
+    let mut fresh = HashSet::new();
     let take = |entry: &Entry| -> Result<(i64, bool)> {
         let (id, new) = upsert(&tx, entry)?;
         let picture = format!("{}.jpg", entry.shortcode);
@@ -92,7 +93,10 @@ fn bring_in(
         };
         let (id, new) = take(&entry)?;
         done.read += 1;
-        done.new += usize::from(new);
+        if new {
+            done.new += 1;
+            fresh.insert(id);
+        }
         ids.insert(entry.shortcode, id);
     }
     // Instagram leaves some posts out of the saved list although a collection still holds them.
@@ -114,12 +118,14 @@ fn bring_in(
                 entry.saved_exact = false;
                 done.read += 1;
                 done.new += 1;
-                take(&entry)?.0
+                let id = take(&entry)?.0;
+                fresh.insert(id);
+                id
             }
         };
         ids.insert(entry.shortcode, id);
     }
-    let (seen, placed) = place(&tx, &collections, &ids)?;
+    let (seen, placed) = place(&tx, &collections, &ids, &fresh)?;
     done.placed = placed;
     if done.new + seen > 0 {
         // An older snapshot would drop the placements just imported.
@@ -359,31 +365,37 @@ fn replace_comments(tx: &Transaction, id: i64, row: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Adds each post to the folder that its collection feeds, only the first time that placement is ever seen.
-/// How many entries of collections were not known before, and how many of them went into a folder.
+/// Adds each post without a folder to the folders that its collections feed. Instagram decides which posts come in, the app
+/// where they live (docs/adr/0011). Returns how many placements were never seen before, and how many were made.
 fn place(
     tx: &Transaction,
     collections: &[Collection],
     posts: &HashMap<String, i64>,
+    fresh: &HashSet<i64>,
 ) -> Result<(usize, usize)> {
+    let inside: Vec<HashSet<i64>> = collections
+        .iter()
+        .map(|c| {
+            let known = c.shortcodes.iter().filter_map(|c| posts.get(c).copied());
+            known.collect()
+        })
+        .collect();
+    let filed = db::filed(tx)?;
+    let links = links(tx, collections, &inside, fresh)?;
     let (mut seen, mut placed) = (0, 0);
-    let links = links(tx, collections)?;
-    for (collection, link) in collections.iter().zip(links) {
-        let inside: Vec<i64> = collection
-            .shortcodes
-            .iter()
-            .filter_map(|c| posts.get(c).copied())
-            .collect();
+    for ((collection, link), inside) in collections.iter().zip(links).zip(&inside) {
         let link = match link {
             Some(link) => link,
-            None if inside.is_empty() => continue,
+            None if inside.is_subset(&filed) => continue,
             None => new_link(tx, collection)?,
         };
-        for post in inside {
-            let first =
-                tx.execute("INSERT OR IGNORE INTO imported VALUES (?, ?)", [post, link])? == 1;
-            if first {
-                seen += 1;
+        for &post in inside {
+            let sql = "INSERT OR IGNORE INTO imported VALUES (?, ?)";
+            if tx.execute(sql, [post, link])? == 0 {
+                continue;
+            }
+            seen += 1;
+            if !filed.contains(&post) {
                 placed += tx.execute(
                     "INSERT OR IGNORE INTO membership SELECT ?, group_id, 'import' FROM folders
                      WHERE id = ? AND group_id IS NOT NULL",
@@ -395,9 +407,14 @@ fn place(
     Ok((seen, placed))
 }
 
-/// The known link of each collection: by Instagram's id, and by name only where no id says otherwise. All of them are
-/// matched before any is written, because two collections can have swapped names.
-fn links(tx: &Transaction, collections: &[Collection]) -> Result<Vec<Option<i64>>> {
+/// The known link of each collection: by Instagram's id, by name where no id says otherwise, and by its posts where there is
+/// no id. All of them are matched before any is written, because two collections can have swapped names.
+fn links(
+    tx: &Transaction,
+    collections: &[Collection],
+    inside: &[HashSet<i64>],
+    fresh: &HashSet<i64>,
+) -> Result<Vec<Option<i64>>> {
     let mut statement =
         tx.prepare("SELECT id, name, source_id FROM folders WHERE section = 'posts' ORDER BY id")?;
     let known: Vec<(i64, String, Option<String>)> = statement
@@ -418,6 +435,11 @@ fn links(tx: &Transaction, collections: &[Collection]) -> Result<Vec<Option<i64>
         };
         found.push(by_id.or_else(by_name).map(|(link, ..)| *link));
     }
+    let missing = known.iter().map(|(link, ..)| *link);
+    let missing: Vec<i64> = missing.filter(|l| !found.contains(&Some(*l))).collect();
+    for (at, link) in renamed(tx, collections, inside, fresh, &found, &missing)? {
+        found[at] = Some(link);
+    }
     for (collection, link) in collections.iter().zip(&found) {
         tx.execute(
             "UPDATE folders SET name = ?, source_id = coalesce(?, source_id) WHERE id = ?",
@@ -425,6 +447,40 @@ fn links(tx: &Transaction, collections: &[Collection]) -> Result<Vec<Option<i64>
         )?;
     }
     Ok(found)
+}
+
+/// Collections with an unknown name and no id that hold most of the posts of a link the source no longer lists. A pair counts
+/// only when neither side has another match that is as good.
+fn renamed(
+    tx: &Transaction,
+    collections: &[Collection],
+    inside: &[HashSet<i64>],
+    fresh: &HashSet<i64>,
+    found: &[Option<i64>],
+    missing: &[i64],
+) -> Result<Vec<(usize, i64)>> {
+    let mut statement = tx.prepare("SELECT post_id FROM imported WHERE folder_id = ?")?;
+    let mut pairs: Vec<(usize, i64, usize)> = Vec::new();
+    for &link in missing {
+        let recorded: HashSet<i64> = statement
+            .query_map([link], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (at, posts) in inside.iter().enumerate() {
+            if found[at].is_some() || !collections[at].ids.is_empty() {
+                continue;
+            }
+            let shared = posts.intersection(&recorded).count();
+            let old = posts.difference(fresh).count();
+            if shared * 2 > recorded.len() && shared * 2 > old {
+                pairs.push((at, link, shared));
+            }
+        }
+    }
+    let best = |&&(at, link, shared): &&(usize, i64, usize)| {
+        let rivals = pairs.iter().filter(|p| (p.0 == at) != (p.1 == link));
+        rivals.into_iter().all(|p| p.2 < shared)
+    };
+    Ok(pairs.iter().filter(best).map(|p| (p.0, p.1)).collect())
 }
 
 /// A new collection feeds the top level folder of its name, which is made if needed.
@@ -600,7 +656,8 @@ mod tests {
             before
         );
         let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
-        assert_eq!(names, ["Code", "Food", "New", "Travel"]);
+        // New holds only posts that already have a folder.
+        assert_eq!(names, ["Code", "Food", "Travel"]);
     }
 
     #[test]
@@ -881,6 +938,170 @@ mod tests {
         assert_eq!((done.new, done.placed), (0, 0));
         db.undo().unwrap();
         group(&db, "Food");
+    }
+
+    /// The same kind of import as Instagram's own download brings it: all collections in one file, without ids.
+    fn official(dir: &Path, posts: &[&str], collections: &[(&str, &[&str])]) -> std::path::PathBuf {
+        let dir = dir.with_file_name("official");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = |code: &&str| json!({"label": "URL", "value": format!("https://www.instagram.com/p/{code}/")});
+        let list: Vec<Value> = posts
+            .iter()
+            .map(|code| json!({"timestamp": 2_000_000_000, "label_values": [url(code)]}))
+            .collect();
+        let listed: Vec<Value> = collections
+            .iter()
+            .map(|(name, codes)| {
+                let media: Vec<Value> = codes.iter().map(|c| json!({"dict": [url(c)]})).collect();
+                json!({"timestamp": 50, "label_values": [{"label": "Name", "value": name}, {"title": "Media", "dict": media}]})
+            })
+            .collect();
+        for (name, value) in [
+            ("saved_posts.json", list),
+            ("saved_collections.json", listed),
+        ] {
+            std::fs::write(dir.join(name), Value::from(value).to_string()).unwrap();
+        }
+        dir
+    }
+
+    /// Every folder by its path with the posts in it, whatever their ids are.
+    fn tree(db: &Db) -> Vec<(String, Vec<String>)> {
+        let posts = db.posts(&Filter::default()).unwrap();
+        let mut found: Vec<(String, Vec<String>)> = db
+            .groups(Section::Posts)
+            .unwrap()
+            .into_iter()
+            .map(|g| {
+                let inside = posts.iter().filter(|p| p.groups.contains(&g.id));
+                let mut codes: Vec<String> = inside.map(|p| p.shortcode.clone()).collect();
+                codes.sort();
+                (g.path, codes)
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn folder(name: &str, posts: &[&str]) -> (String, Vec<String>) {
+        (name.into(), posts.iter().map(ToString::to_string).collect())
+    }
+
+    fn id_of(db: &Db, code: &str) -> i64 {
+        let posts = db.posts(&Filter::default()).unwrap();
+        posts.iter().find(|p| p.shortcode == code).unwrap().id
+    }
+
+    #[test]
+    fn both_sources_file_only_posts_without_a_folder() {
+        for source in ["program", "official"] {
+            let (mut db, export) = library(&format!("filed-{source}"));
+            run(&mut db, &export).unwrap();
+            let outdoors = db.create_group("Outdoors", None, Section::Posts).unwrap();
+            let filed = id_of(&db, "SAMPLE03");
+            db.place(&[filed], &[outdoors], &[], true).unwrap();
+            let food: &[&str] = &["SAMPLE00", "SAMPLE04", "SAMPLE08", "NEW1", "SAMPLE11"];
+            let travel: &[&str] = &["SAMPLE01", "SAMPLE05", "NEW1", "SAMPLE03"];
+            let dir = match source {
+                "program" => news(
+                    &export,
+                    &[("NEW1", 2_000_000_000, false)],
+                    &[("1", "Food", 5, food), ("2", "Travel", 4, travel)],
+                ),
+                _ => official(&export, &["NEW1"], &[("Food", food), ("Travel", travel)]),
+            };
+            let done = run(&mut db, &dir).unwrap();
+            assert_eq!((done.new, done.placed), (1, 3), "{source}");
+            let expected = [
+                folder("Code", &["SAMPLE00", "SAMPLE02"]),
+                folder(
+                    "Food",
+                    &["NEW1", "SAMPLE00", "SAMPLE04", "SAMPLE08", "SAMPLE11"],
+                ),
+                folder("Outdoors", &["SAMPLE03"]),
+                folder("Travel", &["NEW1", "SAMPLE01", "SAMPLE05"]),
+            ];
+            assert_eq!(tree(&db), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_collection_of_filed_posts_makes_no_folder_until_one_needs_it() {
+        let (mut db, export) = library("needed");
+        run(&mut db, &export).unwrap();
+        let before = tree(&db);
+        run(&mut db, &official(&export, &[], &[("Best", &["SAMPLE00"])])).unwrap();
+        assert_eq!(tree(&db), before);
+        let best = official(&export, &["NEW1"], &[("Best", &["SAMPLE00", "NEW1"])]);
+        run(&mut db, &best).unwrap();
+        assert!(tree(&db).contains(&folder("Best", &["NEW1"])));
+    }
+
+    #[test]
+    fn a_renamed_collection_without_an_id_is_recognised_by_its_posts() {
+        let (mut db, export) = library("renamed");
+        run(&mut db, &export).unwrap();
+        db.rename_group(group(&db, "Food"), "Recipes").unwrap();
+        let all: &[&str] = &["SAMPLE00", "SAMPLE04", "SAMPLE08", "NEW1"];
+        for name in ["Food & drink", "Eating"] {
+            run(&mut db, &official(&export, &["NEW1"], &[(name, all)])).unwrap();
+            let names: Vec<String> = tree(&db).into_iter().map(|(name, _)| name).collect();
+            assert_eq!(names, ["Code", "Recipes", "Travel"]);
+        }
+        assert!(tree(&db).contains(&folder(
+            "Recipes",
+            &["NEW1", "SAMPLE00", "SAMPLE04", "SAMPLE08"]
+        )));
+    }
+
+    #[test]
+    fn a_collection_that_only_looks_like_a_known_one_is_new() {
+        let four: &[&str] = &["A1", "A2", "A3", "A4"];
+        // What is known, what comes next, and whether "Other" is new.
+        type Case<'a> = (
+            &'a str,
+            &'a [(&'a str, &'a [&'a str])],
+            &'a [(&'a str, &'a [&'a str])],
+            bool,
+        );
+        let cases: [Case; 4] = [
+            ("few", &[("Old", four)], &[("Other", &["A1", "N1"])], true),
+            (
+                "listed",
+                &[("Old", four)],
+                &[("Old", four), ("Other", &["A1", "A2", "A3", "N1"])],
+                true,
+            ),
+            (
+                "tie",
+                &[("Old", four), ("Twin", four)],
+                &[("Other", &["A1", "A2", "A3", "A4", "N1"])],
+                true,
+            ),
+            (
+                "same",
+                &[("Old", four)],
+                &[("Other", &["A1", "A2", "A3", "N1"])],
+                false,
+            ),
+        ];
+        for (name, known, next, new) in cases {
+            let dir = test_dir(&format!("looks-{name}"));
+            let mut db = Db::open(&dir.join("data/app.db"), &dir.join("data")).unwrap();
+            let export = dir.join("export");
+            run(&mut db, &official(&export, &[], known)).unwrap();
+            run(&mut db, &official(&export, &["N1"], next)).unwrap();
+            let made = tree(&db).iter().any(|(path, _)| path == "Other");
+            assert_eq!(made, new, "{name}");
+            let holder = if new { "Other" } else { "Old" };
+            let inside = tree(&db)
+                .into_iter()
+                .find(|(path, _)| path == holder)
+                .unwrap()
+                .1;
+            assert!(inside.contains(&"N1".to_string()), "{name}");
+        }
     }
 
     #[test]
