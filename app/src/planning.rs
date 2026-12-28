@@ -290,6 +290,7 @@ mod tests {
             parent,
             icon: None,
             posts,
+            position: None,
         }
     }
 

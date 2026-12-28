@@ -416,6 +416,20 @@ function moveFolder(group, into) {
   return folderChange({ action: "move", id: group.id, into });
 }
 
+// Right above the folder `before`, or last.
+function orderFolder(group, into, before = null) {
+  if (into) setClosed(into, false);
+  return folderChange({ action: "order", id: group.id, into, before });
+}
+
+// Among the folders beside it, one place up or down. Nothing at the end of the list.
+function step(group, by) {
+  const beside = childrenOf(group.parent);
+  const at = beside.findIndex((g) => g.id === group.id) + by;
+  if (at < 0 || at >= beside.length) return null;
+  return () => orderFolder(group, group.parent, beside[by < 0 ? at : at + 1]?.id);
+}
+
 // The new folder's name is ready to edit, because "Code and Music" is only a first guess.
 async function combine(group, onto) {
   const made = await folderChange({ action: "combine", id: group.id, onto: onto.id });
@@ -482,12 +496,15 @@ function drawNav() {
 function drawTree() {
   const title = h("h2", { className: "label" }, "Folders");
   dropZone(title, () => dragged?.parent && { text: "Move to the top level", run: () => moveFolder(dragged, null) });
+  // Below the last folder, which can be open.
+  const add = h("button", { className: "new", onclick: () => newGroup() }, icon("add"), "New folder");
+  dropZone(add, () => dragged && childrenOf(null).at(-1).id !== dragged.id && { where: "above", text: "Move here, last at the top level", run: () => orderFolder(dragged, null) });
   drawing = true;
   draw($("#groups"), title,
     navButton("", `All ${noun()}s`, runbooks() ? "menu_book" : "inbox", state.totals.total ?? 0),
     navButton("unsorted", "Unsorted", "folder_open", state.totals.unsorted ?? 0),
     h("ul", {}, ...childrenOf(null).map(folderItem)),
-    h("button", { className: "new", onclick: () => newGroup() }, icon("add"), "New folder"));
+    add);
   draw($("#unmade"), ...(runbooks() ? unmadeNav() : []));
   const last = state.totals.undo;
   draw($("#undo"), last && h("button", { title: `Undo: ${last} (Cmd+Z)`, "data-key": "undo", onclick: undoLast }, icon("undo"), h("span", {}, `Undo: ${last}`)));
@@ -545,12 +562,14 @@ function popover(anchor, className, label, ...children) {
 const rowOf = (id) => document.querySelector(`.folder[data-id="${id}"]`);
 
 function folderMenu(group, anchor) {
-  const item = (symbol, text, run, className = "") => h("button", { className, onclick: () => { box.hidePopover(); run(); } }, icon(symbol), text);
+  const item = (symbol, text, run, className = "") => h("button", { className, disabled: !run, onclick: () => { box.hidePopover(); run(); } }, icon(symbol), text);
   const list = (control) => { control.querySelector("select").addEventListener("change", () => box.hidePopover()); return control; };
   const box = popover(anchor, "menu", `Actions for ${group.name}`,
     item("edit", "Rename", () => rename(group.id)),
     item("palette", "Change icon", () => pickIcon(group)),
     item("create_new_folder", "New folder inside", () => newGroup(group.id)),
+    item("arrow_upward", "Move up", step(group, -1)),
+    item("arrow_downward", "Move down", step(group, 1)),
     list(moveInto(group)),
     list(choose("Combine with", "folder", others([...inside(group.id)]), (onto) => combine(group, state.groups.find((g) => g.id === Number(onto))))),
     list(mergeInto(group)),
@@ -575,44 +594,66 @@ function pickIcon(group) {
 
 let dragged = null;
 
-// What a drop here would do. The target says it before the drop.
-function dropRule(target) {
-  if (dragged.id === target.id) return null;
-  if (inside(dragged.id).has(target.id)) return { text: "A folder cannot go inside itself" };
-  if (dragged.parent === target.id) return { text: `Already in ${target.name}` };
+// What a drop here would do. The target says it before the drop. The upper and lower quarter of a row are the places
+// above and below it, the rest is the folder itself.
+function dropRule(target, e) {
   const [from, onto] = [dragged, target];
-  if (childrenOf(target.id).length || !target.count) return { text: "Move inside", run: () => moveFolder(from, onto.id) };
+  if (from.id === onto.id) return null;
+  const within = inside(from.id).has(onto.id) && { text: "A folder cannot go inside itself" };
+  const box = e.currentTarget.getBoundingClientRect();
+  const height = (e.clientY - box.top) / box.height;
+  if (height < 0.25 || height > 0.75) {
+    const others = (id) => childrenOf(id).filter((g) => g.id !== from.id);
+    const open = height > 0.75 && !state.closed.has(onto.id) && others(onto.id);
+    const beside = others(onto.parent);
+    // Below an open folder is the first place inside it.
+    const [into, before] = height < 0.25 ? [onto.parent, onto.id]
+      : open?.length ? [onto.id, open[0].id] : [onto.parent, beside[beside.findIndex((g) => g.id === onto.id) + 1]?.id ?? null];
+    const now = childrenOf(from.parent);
+    const next = now[now.findIndex((g) => g.id === from.id) + 1]?.id ?? null;
+    if (from.parent === into && next === before) return null; // where it is already
+    const where = height < 0.25 ? "above" : "below";
+    return within || { where, text: into === from.parent ? "Move here" : into ? `Move here, inside ${groupName(into)}` : "Move here, to the top level", run: () => orderFolder(from, into, before) };
+  }
+  if (within) return within;
+  if (from.parent === onto.id) return { text: `Already in ${onto.name}` };
+  if (childrenOf(onto.id).length || !onto.count) return { text: "Move inside", run: () => moveFolder(from, onto.id) };
   return { text: "Combine into a new folder", run: () => combine(from, onto) };
 }
 
 // `rule` gives nothing for a drag that this element does not take, and no `run` for a drop that it refuses.
 function dropZone(element, rule) {
+  let shown = null;
   const clear = () => {
     clearTimeout(element.timer);
-    element.classList.remove("drop", "refuse");
+    element.classList.remove("drop", "refuse", "above", "below");
     element.querySelector(".hint")?.remove();
+    shown = null;
   };
   const over = (e) => {
-    const drop = rule();
-    if (!drop) return;
+    const drop = rule(e);
+    if (!drop) return clear();
     e.preventDefault();
-    if (element.classList.contains("drop")) return;
-    element.classList.add("drop");
+    const now = `${drop.where} ${drop.text}`;
+    if (shown === now) return;
+    clear();
+    shown = now;
+    element.classList.add(drop.run && drop.where ? drop.where : "drop");
     element.classList.toggle("refuse", !drop.run);
     element.append(h("span", { className: "hint" }, drop.text));
     // Resting on a closed folder opens it.
     const id = Number(element.dataset.id);
-    if (state.closed.has(id)) element.timer = setTimeout(() => setClosed(id, false), 700);
+    if (!drop.where && state.closed.has(id)) element.timer = setTimeout(() => setClosed(id, false), 700);
   };
   // Both, or a drop right after entering is lost.
   element.addEventListener("dragenter", over);
   element.addEventListener("dragover", over);
   element.addEventListener("dragleave", (e) => { if (!element.contains(e.relatedTarget)) clear(); });
   element.addEventListener("drop", (e) => {
-    const drop = rule(e.dataTransfer);
+    const drop = rule(e);
+    clear();
     if (!drop) return;
     e.preventDefault();
-    clear();
     drop.run ? drop.run(e.dataTransfer) : say(`${drop.text}.`);
   });
 }
@@ -629,7 +670,7 @@ function folderDrag(row, group) {
     row.classList.remove("dragging");
   });
   // A runbook moves. A post is added, because collections share posts.
-  dropZone(row, () => (dragged ? dropRule(group) : { text: runbooks() ? "Move to this folder" : "Add to this folder", run: (data) => {
+  dropZone(row, (e) => (dragged ? dropRule(group, e) : { text: runbooks() ? "Move to this folder" : "Add to this folder", run: (data) => {
     const posts = data.getData("text/plain");
     if (/^\[[\d,]+\]$/.test(posts)) place(JSON.parse(posts), group.id, runbooks());
   } }));

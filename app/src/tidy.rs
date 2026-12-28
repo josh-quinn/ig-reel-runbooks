@@ -92,6 +92,8 @@ pub struct Present {
     pub parent: Option<i64>,
     pub icon: Option<String>,
     pub posts: BTreeMap<i64, String>,
+    /// Where the owner put it among the folders beside it.
+    pub position: Option<i64>,
 }
 
 /// A folder of the new tree.
@@ -387,12 +389,24 @@ pub fn outcome(
         }
     }
 
-    // In the order of the sidebar, without the ones that went into another.
+    // In the order of the sidebar, without the ones that went into another. A folder that goes elsewhere loses its position.
+    let rank = |at: usize| {
+        let folder = &folders[at];
+        let position = folder.id.and_then(|id| {
+            let parent = match folder.parent {
+                Some(parent) => Some(folders[parent].id?),
+                None => None,
+            };
+            now[&id].position.filter(|_| now[&id].parent == parent)
+        });
+        db::rank(position, &folder.name)
+    };
     let path = |at: usize| {
-        let up = std::iter::successors(Some(at), |at| folders[*at].parent);
-        let mut names: Vec<String> = up.map(|at| folders[at].name.to_lowercase()).collect();
-        names.reverse();
-        names
+        let mut path: Vec<_> = std::iter::successors(Some(at), |at| folders[*at].parent)
+            .map(rank)
+            .collect();
+        path.reverse();
+        path
     };
     let mut order: Vec<usize> = (0..folders.len())
         .filter(|i| !gone.contains_key(i))
@@ -429,6 +443,7 @@ pub fn outcome(
 
 /// The folders of a section as they are now.
 pub fn present(conn: &Connection, section: Section) -> Result<BTreeMap<i64, Present>> {
+    let positions = db::positions(conn)?;
     let mut found: BTreeMap<i64, Present> = db::group_rows(conn)?
         .into_iter()
         .filter(|g| g.4 == section.name())
@@ -440,6 +455,7 @@ pub fn present(conn: &Connection, section: Section) -> Result<BTreeMap<i64, Pres
                     parent,
                     icon,
                     posts: BTreeMap::new(),
+                    position: positions.get(&id).copied(),
                 },
             )
         })
@@ -796,7 +812,8 @@ fn write(tx: &Transaction, section: Section, outcome: &Outcome) -> Result<HashMa
         let parent = folder.parent.map(|at| ids[at]);
         tx.execute(
             "INSERT INTO groups (id, name, parent_id, icon, section) VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT (id) DO UPDATE SET name = excluded.name, parent_id = excluded.parent_id",
+             ON CONFLICT (id) DO UPDATE SET name = excluded.name, parent_id = excluded.parent_id,
+               position = iif(parent_id IS excluded.parent_id, position, NULL)",
             params![id, folder.name, parent, folder.icon, section.name()],
         )?;
         for (post, by) in &folder.posts {
@@ -905,11 +922,9 @@ pub(crate) mod tests {
             }
             path
         };
-        let mut tree: Tree = (0..folders.len())
+        (0..folders.len())
             .map(|i| (path(i), folders[i].posts.keys().copied().collect()))
-            .collect();
-        tree.sort_by_cached_key(|(path, _)| path.to_lowercase().replace(" / ", "\u{1}"));
-        tree
+            .collect()
     }
 
     fn tree(expected: &[(&str, &[i64])]) -> Tree {
@@ -1580,6 +1595,9 @@ pub(crate) mod tests {
                     continue;
                 };
                 made.push(id);
+                if below(3) == 0 {
+                    db.order_group(id, parent, None).unwrap();
+                }
                 for _ in 0..below(5) {
                     add(
                         &db,
@@ -1733,6 +1751,50 @@ pub(crate) mod tests {
         assert_eq!(
             (stored.state, stored.reason.as_deref()),
             (State::Failed, Some("why"))
+        );
+    }
+
+    #[test]
+    fn a_tidy_keeps_the_owners_order() {
+        let mut db = library(
+            "order",
+            &[
+                ("Art", &[1]),
+                ("Food", &[2]),
+                ("Surf", &[3]),
+                ("Walks", &[4]),
+            ],
+        );
+        db.order_group(3, None, Some(1)).unwrap();
+        db.order_group(4, None, Some(2)).unwrap();
+        let all = plan(
+            &[
+                ("art", "Art", ""),
+                ("food", "Meals", ""),
+                ("new", "Books", ""),
+                ("surf", "Surf", ""),
+                ("walks", "Walks", "surf"),
+            ],
+            &[
+                (1, "art", &["new"]),
+                (2, "food", &[]),
+                (3, "surf", &[]),
+                (4, "walks", &[]),
+            ],
+        );
+        add(&db, 5, 1, "import");
+        check(
+            &mut db,
+            &all,
+            &[to(1, 5, "new")],
+            &Choices::default(),
+            &[
+                ("Surf", &[3]),
+                ("Surf / Walks", &[4]),
+                ("Art", &[1]),
+                ("Meals", &[2]),
+                ("Books", &[5]),
+            ],
         );
     }
 

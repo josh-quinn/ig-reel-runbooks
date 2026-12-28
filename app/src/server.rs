@@ -58,6 +58,12 @@ enum GroupAction {
         id: i64,
         into: Option<i64>,
     },
+    /// Right above the folder `before`, or last.
+    Order {
+        id: i64,
+        into: Option<i64>,
+        before: Option<i64>,
+    },
     Combine {
         id: i64,
         onto: i64,
@@ -392,6 +398,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 }
                 GroupAction::Icon { id, icon } => db.set_icon(id, icon.as_deref())?,
                 GroupAction::Move { id, into } => db.move_group(id, into)?,
+                GroupAction::Order { id, into, before } => db.order_group(id, into, before)?,
                 GroupAction::Rename { id, name } => db.rename_group(id, &name)?,
                 GroupAction::Merge { id, into } => db.merge_groups(id, into)?,
                 GroupAction::Delete { id } => db.delete_group(id)?,

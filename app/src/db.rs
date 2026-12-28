@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE app_schema (version INTEGER NOT NULL);
@@ -17,10 +17,11 @@ CREATE TABLE posts (
   creator TEXT NOT NULL, caption TEXT NOT NULL, hashtags TEXT NOT NULL, saved_at INTEGER NOT NULL,
   saved_exact INTEGER NOT NULL, duration REAL NOT NULL, has_picture INTEGER NOT NULL DEFAULT 0);
 CREATE VIRTUAL TABLE posts_fts USING fts5(caption, creator, hashtags);
--- Folders. Without an icon the page picks one from the name.
+-- Folders. Without an icon the page picks one from the name. The position is empty until the owner orders that level, and
+-- those without one come last, by name.
 CREATE TABLE groups (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent_id INTEGER REFERENCES groups DEFERRABLE INITIALLY DEFERRED,
-  icon TEXT, section TEXT NOT NULL DEFAULT 'posts');
+  icon TEXT, section TEXT NOT NULL DEFAULT 'posts', position INTEGER);
 CREATE UNIQUE INDEX groups_name ON groups (section, coalesce(parent_id, 0), name);
 CREATE TABLE membership (
   post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE,
@@ -206,6 +207,9 @@ struct Snapshot {
     /// The section whose plan the edit applied, so that undo offers the plan again.
     #[serde(default)]
     tidied: Option<String>,
+    /// The folders that the owner put in order. Steps from before version 5 have none.
+    #[serde(default)]
+    positions: Vec<(i64, i64)>,
 }
 
 /// id, name, parent, icon, section
@@ -232,6 +236,25 @@ pub fn group_rows(conn: &Connection) -> Result<Vec<GroupRow>> {
     rows(conn, sql, |r| {
         Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
     })
+}
+
+/// Where the owner put folders among those beside them, by id.
+pub fn positions(conn: &Connection) -> Result<HashMap<i64, i64>> {
+    let sql = "SELECT id, position FROM groups WHERE position IS NOT NULL";
+    Ok(rows(conn, sql, |r| Ok((r.get(0)?, r.get(1)?)))?
+        .into_iter()
+        .collect())
+}
+
+/// How folders beside each other are sorted: the ones that the owner put in order, then the others by name.
+/// The name as it is keeps `Git` and `git` apart, so that the folders inside them do not mix.
+pub fn rank(position: Option<i64>, name: &str) -> (bool, Option<i64>, String, String) {
+    (
+        position.is_none(),
+        position,
+        name.to_lowercase(),
+        name.to_string(),
+    )
 }
 
 fn folder_rows(conn: &Connection) -> Result<Vec<FolderRow>> {
@@ -477,8 +500,20 @@ impl Db {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        // The separator sorts before any letter, so `Code / Git` comes before `Code 2`.
-        found.sort_by_cached_key(|g| g.path.to_lowercase().replace(SEPARATOR, "\u{1}"));
+        let positions = positions(&self.conn)?;
+        let ranks: HashMap<i64, _> = found
+            .iter()
+            .map(|g| {
+                let rank = rank(positions.get(&g.id).copied(), &g.name);
+                (g.id, (g.parent, rank))
+            })
+            .collect();
+        found.sort_by_cached_key(|g| {
+            let up = std::iter::successors(Some(g.id), |id| ranks.get(id)?.0);
+            let mut path: Vec<_> = up.filter_map(|id| Some(&ranks.get(&id)?.1)).collect();
+            path.reverse();
+            path.into_iter().cloned().collect::<Vec<_>>()
+        });
         Ok(found)
     }
 
@@ -527,6 +562,7 @@ impl Db {
             used: waiting(&tx)?,
             waiting: Vec::new(),
             tidied: tidied.map(|s| s.name().to_string()),
+            positions: positions(&tx)?.into_iter().collect(),
         };
         let old_paths = paths(&tx, Section::Posts)?;
         let (done, heirs) = change(&tx)?;
@@ -565,7 +601,15 @@ impl Db {
         let old_paths = paths(&tx, Section::Posts)?;
         tx.execute_batch("DELETE FROM membership; DELETE FROM folders; DELETE FROM groups;")?;
         for row in before.groups {
-            tx.execute("INSERT INTO groups VALUES (?, ?, ?, ?, ?)", row)?;
+            let sql =
+                "INSERT INTO groups (id, name, parent_id, icon, section) VALUES (?, ?, ?, ?, ?)";
+            tx.execute(sql, row)?;
+        }
+        for (id, position) in before.positions {
+            tx.execute(
+                "UPDATE groups SET position = ? WHERE id = ?",
+                [position, id],
+            )?;
         }
         for row in before.folders {
             tx.execute("INSERT INTO folders VALUES (?, ?, ?, ?, ?)", row)?;
@@ -647,10 +691,52 @@ impl Db {
                 outside(tx, id, into)?;
             }
             tx.execute(
+                "UPDATE groups SET parent_id = ?, position = NULL WHERE id = ?",
+                params![into, id],
+            )
+            .map_err(|_| taken(&name))?;
+            Ok(())
+        })
+    }
+
+    /// Puts a folder inside `into`, or at the top level, right above the folder `before`, or last.
+    pub fn order_group(&mut self, id: i64, into: Option<i64>, before: Option<i64>) -> Result<()> {
+        let name = self.name(id)?;
+        let section = section_of(&self.conn, id)?;
+        let positions = positions(&self.conn)?;
+        let mut beside: Vec<GroupRow> = group_rows(&self.conn)?;
+        beside.retain(|g| g.2 == into && g.4 == section);
+        beside.sort_by_cached_key(|g| rank(positions.get(&g.0).copied(), &g.1));
+        let now: Vec<i64> = beside.iter().map(|g| g.0).collect();
+        let mut order: Vec<i64> = now.iter().copied().filter(|g| *g != id).collect();
+        let at = match before {
+            Some(before) => order.iter().position(|g| *g == before),
+            None => Some(order.len()),
+        };
+        order.insert(at.ok_or("The folders have changed. Try again.")?, id);
+        if order == now {
+            return Ok(());
+        }
+        let label = match into {
+            _ if now.contains(&id) => format!("Moved {name}"),
+            Some(into) => format!("Moved {name} into {}", self.name(into)?),
+            None => format!("Moved {name} to the top level"),
+        };
+        self.edit(&label, |tx| {
+            if let Some(into) = into {
+                outside(tx, id, into)?;
+            }
+            tx.execute(
                 "UPDATE groups SET parent_id = ? WHERE id = ?",
                 params![into, id],
             )
             .map_err(|_| taken(&name))?;
+            for (position, id) in (1_i64..).zip(&order) {
+                tx.execute(
+                    "UPDATE groups SET position = ? WHERE id = ?",
+                    [position, *id],
+                )?;
+            }
             Ok(())
         })
     }
@@ -668,8 +754,13 @@ impl Db {
             let parent = parent(tx, onto)?;
             let made = unused_group_id(tx)?;
             tx.execute(
-                "INSERT INTO groups (id, name, parent_id, section) SELECT ?, ?, parent_id, section FROM groups WHERE id = ?",
-                params![made, free_name(tx, parent, &both, &section_of(tx, onto)?)?, onto],
+                "INSERT INTO groups (id, name, parent_id, section, position)
+                 SELECT ?, ?, parent_id, section, position FROM groups WHERE id = ?",
+                params![
+                    made,
+                    free_name(tx, parent, &both, &section_of(tx, onto)?)?,
+                    onto
+                ],
             )?;
             for (group, name) in [(onto, &other), (id, &name)] {
                 put(tx, group, Some(made), name)?;
@@ -945,6 +1036,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
         tx.execute_batch(PLANS)?;
         tx.execute("DELETE FROM proposals WHERE post_id IS NULL", [])?;
     }
+    if from < 5 {
+        tx.execute_batch("ALTER TABLE groups ADD COLUMN position INTEGER")?;
+    }
     tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
     tx.commit()?;
     Ok(())
@@ -1041,7 +1135,7 @@ fn remove(tx: &Transaction, id: i64, heir: Option<i64>) -> Result<()> {
 fn put(tx: &Transaction, id: i64, parent: Option<i64>, name: &str) -> Result<()> {
     let name = free_name(tx, parent, name, &section_of(tx, id)?)?;
     tx.execute(
-        "UPDATE groups SET parent_id = ?, name = ? WHERE id = ?",
+        "UPDATE groups SET parent_id = ?, name = ?, position = NULL WHERE id = ?",
         params![parent, name, id],
     )?;
     Ok(())
@@ -1342,6 +1436,52 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
     }
 
     #[test]
+    fn folders_keep_the_order_the_owner_gives_them() {
+        // Code (1), Food (2), Music
+        let mut db = folders("order");
+        let music = db.groups(Section::Posts).unwrap()[2].id;
+        let steps = |db: &Db| number(&db.conn, "SELECT count(*) FROM undo");
+        db.order_group(music, None, Some(1)).unwrap();
+        assert_eq!(paths(&db), ["Music", "Code", "Food"]);
+        assert_eq!(db.undo_label().unwrap().unwrap(), "Moved Music");
+        db.order_group(music, None, Some(2)).unwrap();
+        assert_eq!(paths(&db), ["Code", "Music", "Food"]);
+        // The place where it is already is no change.
+        let before = steps(&db);
+        db.order_group(music, None, Some(2)).unwrap();
+        db.order_group(2, None, None).unwrap();
+        assert_eq!(steps(&db), before);
+        // A new one comes last, and a new name changes no place.
+        let art = db.create_group("Art", None, Section::Posts).unwrap();
+        db.rename_group(music, "Zither").unwrap();
+        assert_eq!(paths(&db), ["Code", "Zither", "Food", "Art"]);
+        // To another level and back between two others.
+        db.order_group(music, Some(2), None).unwrap();
+        db.order_group(art, Some(2), Some(music)).unwrap();
+        assert_eq!(paths(&db), ["Code", "Food", "Food / Art", "Food / Zither"]);
+        db.order_group(music, None, Some(2)).unwrap();
+        assert_eq!(paths(&db), ["Code", "Zither", "Food", "Food / Art"]);
+        db.undo().unwrap();
+        db.undo().unwrap();
+        assert_eq!(paths(&db), ["Code", "Food", "Food / Zither", "Art"]);
+    }
+
+    #[test]
+    fn a_folder_goes_only_where_it_can() {
+        let mut db = folders("order-refused");
+        let inner = db.create_group("Git", Some(1), Section::Posts).unwrap();
+        let other = db.create_group("Git", None, Section::Posts).unwrap();
+        let before = paths(&db);
+        assert!(db.order_group(1, Some(inner), None).is_err());
+        assert!(db.order_group(other, Some(1), Some(inner)).is_err());
+        assert!(db.order_group(2, None, Some(inner)).is_err());
+        let books = db.create_group("Books", None, Section::Runbooks).unwrap();
+        assert!(db.order_group(2, None, Some(books)).is_err());
+        assert!(db.order_group(2, Some(books), None).is_err());
+        assert_eq!(paths(&db), before);
+    }
+
+    #[test]
     fn combining_makes_a_parent_that_counts_each_post_once() {
         let mut db = folders("combine");
         let start = tree(&db);
@@ -1472,7 +1612,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.conn
             .execute_batch(
                 "INSERT INTO folders (name, group_id) SELECT name, id FROM groups;
-                 ALTER TABLE folders DROP COLUMN section; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
+                 ALTER TABLE groups DROP COLUMN position; ALTER TABLE folders DROP COLUMN section; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
                  UPDATE app_schema SET version = 1;",
             )
             .unwrap();
@@ -1505,7 +1645,8 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         let food = db.create_group("Food", None, Section::Posts).unwrap();
         db.rename_group(food, "Meals").unwrap();
         db.conn
-            .execute_batch("DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts; UPDATE app_schema SET version = 2;")
+            .execute_batch("ALTER TABLE groups DROP COLUMN position; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
+                 UPDATE app_schema SET version = 2;")
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, &dir).unwrap();
@@ -1533,12 +1674,12 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO posts VALUES (1, 'P1', '', 'video', '', '', '', 0, 1, 0, 0);
                  INSERT INTO proposals (post_id, from_group, into_group) VALUES (NULL, 1, 'Home'), (1, NULL, 'Meals');
-                 DROP TABLE plans; UPDATE app_schema SET version = 3;",
+                 ALTER TABLE groups DROP COLUMN position; DROP TABLE plans; UPDATE app_schema SET version = 3;",
             )
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, &dir).unwrap();
-        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), 4);
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), VERSION);
         assert_eq!(number(&db.conn, "SELECT count(*) FROM plans"), 0);
         assert_eq!(db.proposals().unwrap()[0].change, "Unsorted → Meals");
         assert_eq!(db.proposals().unwrap().len(), 1);

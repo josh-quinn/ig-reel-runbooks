@@ -49,8 +49,8 @@ Each group ends in a working app, with `make check` passing and its own commits.
 
 ## 7. After the owner's first look
 
-- [ ] 7.1 Put "All posts" and "Unsorted" on the level of the top-level folders; measure in the browser
-- [ ] 7.2 Store an order as version 5; tests for the upgrade, moving within and between levels, imports, a tidy, older undo steps and Undo
-- [ ] 7.3 Drag above and below in the sidebar, "Move up" and "Move down" in the menu; check both in the browser
+- [x] 7.1 Put "All posts" and "Unsorted" on the level of the top-level folders; measure in the browser
+- [x] 7.2 Store an order as version 5; tests for the upgrade, moving within and between levels, imports, a tidy, older undo steps and Undo
+- [x] 7.3 Drag above and below in the sidebar, "Move up" and "Move down" in the menu; check both in the browser
 - [ ] 7.4 Plan, check, apply and undo one folder; tests that nothing outside it changes, also when it is nested, unticked or gone
 - [ ] 7.5 "Organize folder" in the menu with its dialog, sidebar row and review; check a whole run in the browser

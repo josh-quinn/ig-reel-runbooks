@@ -22,6 +22,7 @@ range All time) and takes its `saved_posts.json` and `saved_collections.json`. T
 
 **Folders.** Drag a folder onto another one to combine both in a new folder. If the target is empty or already has folders in it,
 the dragged folder moves inside instead. Drag a folder onto the "Folders" heading to take it back to the top level.
+Drag it to the edge between two folders to put it there. A level that you never ordered stays in alphabetical order.
 Double-click a name to change it and an icon to pick another. The "..." button and a right-click offer the same without dragging.
 An open folder shows the posts of every folder in it.
 

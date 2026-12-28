@@ -42,6 +42,8 @@ Counts, dates and durations use tabular figures.
 * **Selection:** 2px ink ring, 2px off the picture. Checks show on hover, on focus and while anything is selected.
 * **Badges:** duration or type at the bottom right, 10px in; the post shown in the panel says "Open".
 * **Sidebar rows:** 32px high, 2px apart, 16px deeper per level. A 14px arrow, a 16px icon chosen from the name until you pick one, count on the right. On hover or focus "..." takes the place of the count.
+  "All posts", "Unsorted" and "New folder" start where top-level folders do, right of the arrows. While dragging, the upper and lower quarter
+  of a row are the places above and below it, shown by a 2px line; the middle is the folder itself, shown by a dashed outline.
 * **Dragging folders:** dashed 2px ink outline on the target and an ink label under it that says what the drop does; red when it is refused.
 * **Rename:** a field in place of the name, all of it selected. Enter or a click elsewhere saves, Esc cancels.
 * **Folder menu and icon picker:** white box, 8px corners, soft shadow, next to the row. Icons are 24px buttons, six in a row.

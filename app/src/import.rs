@@ -681,6 +681,24 @@ mod tests {
     }
 
     #[test]
+    fn an_import_leaves_the_order_of_folders_alone() {
+        let (mut db, dir) = library("order");
+        run(&mut db, &dir).unwrap();
+        let names = |db: &Db| -> Vec<String> {
+            let groups = db.groups(Section::Posts).unwrap();
+            groups.into_iter().map(|g| g.path).collect()
+        };
+        let last = db.groups(Section::Posts).unwrap().pop().unwrap().id;
+        let first = db.groups(Section::Posts).unwrap()[0].id;
+        db.order_group(last, None, Some(first)).unwrap();
+        let mut expected = names(&db);
+        let export = official(&dir, &["New1"], &[("Aardvarks", &["New1"])]);
+        run(&mut db, &export).unwrap();
+        expected.push("Aardvarks".into());
+        assert_eq!(names(&db), expected);
+    }
+
+    #[test]
     fn undo_takes_back_each_edit_in_turn() {
         let (mut db, export) = library("undo");
         run(&mut db, &export).unwrap();
