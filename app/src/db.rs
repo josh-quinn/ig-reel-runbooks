@@ -40,7 +40,7 @@ CREATE INDEX comments_post ON comments (post_id);
 CREATE TABLE results (
   id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts ON DELETE CASCADE, label TEXT NOT NULL,
   prompt TEXT NOT NULL, text TEXT NOT NULL, transcript INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch()));
--- AI suggestions waiting for the owner. Without a post it is a merge. No foreign key on the group: undo rewrites groups.
+-- AI suggestions waiting for the owner. No foreign key on the group: undo rewrites groups.
 CREATE TABLE proposals (
   id INTEGER PRIMARY KEY, post_id INTEGER REFERENCES posts ON DELETE CASCADE, from_group INTEGER, into_group TEXT NOT NULL,
   UNIQUE (post_id));
@@ -180,23 +180,10 @@ pub struct Saved {
     pub created_at: i64,
 }
 
-pub enum Suggestion<'a> {
-    Merge {
-        from: i64,
-        into: &'a str,
-    },
-    /// Without `from` the post stays where it is and joins the group as well.
-    Place {
-        post: i64,
-        from: Option<i64>,
-        into: &'a str,
-    },
-}
-
 #[derive(Serialize)]
 pub struct Proposal {
     pub id: i64,
-    pub post: Option<i64>,
+    pub post: i64,
     pub creator: String,
     pub caption: String,
     pub change: String,
@@ -585,7 +572,8 @@ impl Db {
             let sql = "UPDATE proposals SET from_group = ?3, into_group = ?4 WHERE id = ?1 AND post_id IS ?2";
             tx.execute(sql, params![id, post, from, into])?;
         }
-        for row in before.used {
+        // Older steps can hold a merge, which has no post. Merging is part of a plan now.
+        for row in before.used.into_iter().filter(|w| w.1.is_some()) {
             tx.execute("INSERT OR IGNORE INTO proposals VALUES (?, ?, ?, ?)", row)?;
         }
         if let Some(section) = before.tidied {
@@ -695,7 +683,7 @@ impl Db {
 
     pub fn merge_groups(&mut self, from: i64, into: i64) -> Result<()> {
         let label = format!("Merged {} into {}", self.name(from)?, self.name(into)?);
-        self.edit(&label, |tx| merge(tx, from, into, "owner"))
+        self.edit(&label, |tx| merge(tx, from, into))
     }
 
     /// The owner's edit of many posts at once. `only` first takes them out of every other group of the section.
@@ -772,59 +760,42 @@ impl Db {
         Ok(())
     }
 
-    /// The given posts, without those the owner placed by hand or that already have a suggestion waiting.
+    /// The given posts without a suggestion waiting.
     pub fn open_to_suggestions(&self, ids: &[i64]) -> Result<Vec<Post>> {
-        let sql = format!(
-            "{IN_POST_FOLDERS} AND placed_by = 'owner' UNION SELECT post_id FROM proposals"
-        );
-        let closed: Vec<Option<i64>> = rows(&self.conn, &sql, |r| r.get(0))?;
+        let closed: HashSet<i64> = waiting(&self.conn)?.iter().filter_map(|w| w.1).collect();
         let mut posts = self.posts(&Filter::default())?;
-        posts.retain(|p| ids.contains(&p.id) && !closed.contains(&Some(p.id)));
+        posts.retain(|p| ids.contains(&p.id) && !closed.contains(&p.id));
         Ok(posts)
     }
 
-    /// Stores a suggestion and returns how many were stored: none for a merge that would move the owner's posts.
-    pub fn suggest(&self, suggestion: &Suggestion) -> Result<usize> {
+    /// Stores a suggestion and returns how many were stored: none when the post has one already. Without `from` the post
+    /// stays where it is and joins the folder as well.
+    pub fn suggest(&self, post: i64, from: Option<i64>, into: &str) -> Result<usize> {
         let sql =
             "INSERT OR IGNORE INTO proposals (post_id, from_group, into_group) VALUES (?, ?, ?)";
-        Ok(match suggestion {
-            Suggestion::Merge { from, into } => {
-                let waiting = "SELECT 1 FROM proposals WHERE post_id IS NULL AND from_group = ?";
-                if holds_owner_posts(&self.conn, *from)?
-                    || self.conn.prepare(waiting)?.exists([from])?
-                {
-                    return Ok(0);
-                }
-                self.conn.execute(sql, params![None::<i64>, from, into])?
-            }
-            Suggestion::Place { post, from, into } => {
-                self.conn.execute(sql, params![post, from, into])?
-            }
-        })
+        Ok(self.conn.execute(sql, params![post, from, into])?)
     }
 
     pub fn proposals(&self) -> Result<Vec<Proposal>> {
-        let sql = "SELECT p.id, p.post_id, coalesce(posts.creator, ''), coalesce(posts.caption, ''), p.from_group, p.into_group,
+        let sql =
+            "SELECT p.id, p.post_id, posts.creator, posts.caption, p.from_group, p.into_group,
              (SELECT count(*) FROM membership m JOIN groups g ON g.id = m.group_id
               WHERE m.post_id = p.post_id AND g.section = 'posts')
-             FROM proposals p LEFT JOIN posts ON posts.id = p.post_id
-             ORDER BY p.post_id IS NOT NULL, p.id";
+             FROM proposals p JOIN posts ON posts.id = p.post_id ORDER BY p.id";
         let paths = paths(&self.conn, Section::Posts)?;
         rows(&self.conn, sql, |r| {
-            let post: Option<i64> = r.get(1)?;
             let from: Option<i64> = r.get(4)?;
             let from = from.and_then(|id| paths.get(&id).cloned());
             let into: String = r.get(5)?;
             let groups: i64 = r.get(6)?;
-            let change = match (post, from) {
-                (None, from) => format!("Merge {} → {into}", from.unwrap_or_default()),
-                (_, Some(from)) => format!("{from} → {into}"),
-                (_, None) if groups == 0 => format!("Unsorted → {into}"),
-                (_, None) => format!("Add folder: {into}"),
+            let change = match from {
+                Some(from) => format!("{from} → {into}"),
+                None if groups == 0 => format!("Unsorted → {into}"),
+                None => format!("Add folder: {into}"),
             };
             Ok(Proposal {
                 id: r.get(0)?,
-                post,
+                post: r.get(1)?,
                 creator: r.get(2)?,
                 caption: r.get(3)?,
                 change,
@@ -841,7 +812,8 @@ impl Db {
         Ok(())
     }
 
-    /// Applies the given suggestions and returns how many changed something. The owner's placements win.
+    /// Applies the given suggestions and returns how many changed something. A post that has since left the folder it would
+    /// move out of stays where it is.
     pub fn apply(&mut self, ids: &[i64]) -> Result<usize> {
         let many = if ids.len() == 1 {
             "suggestion"
@@ -851,37 +823,21 @@ impl Db {
         self.edit(&format!("Applied {} AI {many}", ids.len()), |tx| {
             let mut changed = 0;
             for id in ids {
-                let found: Option<(Option<i64>, Option<i64>, String)> = tx
-                    .query_row(
-                        "DELETE FROM proposals WHERE id = ? RETURNING post_id, from_group, into_group",
-                        [id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
+                let sql =
+                    "DELETE FROM proposals WHERE id = ? RETURNING post_id, from_group, into_group";
+                let found: Option<(i64, Option<i64>, String)> = tx
+                    .query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                     .optional()?;
-                let Some((post, from, path)) = found else { continue };
-                let by_hand = match (post, from) {
-                    (Some(post), _) => tx
-                        .prepare(&format!("{IN_POST_FOLDERS} AND m.post_id = ? AND placed_by = 'owner'"))?
-                        .exists([post])?,
-                    (None, Some(from)) => holds_owner_posts(tx, from)?,
-                    (None, None) => true,
+                let Some((post, from, path)) = found else {
+                    continue;
                 };
-                if by_hand {
+                let sql = "DELETE FROM membership WHERE post_id = ? AND group_id = ?";
+                if from.is_some() && tx.execute(sql, params![post, from])? == 0 {
                     continue;
                 }
                 let into = folder_at(tx, &path)?;
-                match (post, from) {
-                    (Some(post), from) => {
-                        tx.execute(
-                            "DELETE FROM membership WHERE post_id = ? AND group_id = ?",
-                            params![post, from],
-                        )?;
-                        tx.execute("INSERT OR IGNORE INTO membership VALUES (?, ?, 'ai')", [post, into])?;
-                    }
-                    (None, Some(from)) if !within(tx, from, into)? => merge(tx, from, into, "ai")?,
-                    _ => continue,
-                }
-                changed += 1;
+                let sql = "INSERT OR IGNORE INTO membership VALUES (?, ?, 'ai')";
+                changed += tx.execute(sql, [post, into])?;
             }
             Ok(changed)
         })
@@ -977,6 +933,7 @@ fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
         tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
         if old.is_some() {
             copy(&tx)?;
+            tx.execute("DELETE FROM proposals WHERE post_id IS NULL", [])?;
         }
         tx.commit()?;
     } else {
@@ -1023,16 +980,11 @@ pub fn rows<T>(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-fn holds_owner_posts(conn: &Connection, group: i64) -> Result<bool> {
-    let sql = "SELECT 1 FROM membership WHERE group_id = ? AND placed_by = 'owner'";
-    Ok(conn.prepare(sql)?.exists([group])?)
-}
-
-fn merge(tx: &Transaction, from: i64, into: i64, by: &str) -> Result<()> {
+fn merge(tx: &Transaction, from: i64, into: i64) -> Result<()> {
     outside(tx, from, into)?;
     tx.execute(
-        "INSERT OR IGNORE INTO membership SELECT post_id, ?2, ?3 FROM membership WHERE group_id = ?1",
-        params![from, into, by],
+        "INSERT OR IGNORE INTO membership SELECT post_id, ?2, 'owner' FROM membership WHERE group_id = ?1",
+        [from, into],
     )?;
     tx.execute(
         "UPDATE folders SET group_id = ?2 WHERE group_id = ?1",
@@ -1459,12 +1411,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
     fn a_waiting_suggestion_follows_its_folder() {
         let mut db = folders("follow");
         for (post, into) in [(2, "Music"), (3, "Music / Jazz")] {
-            let place = Suggestion::Place {
-                post,
-                from: None,
-                into,
-            };
-            db.suggest(&place).unwrap();
+            db.suggest(post, None, into).unwrap();
         }
         db.conn
             .execute("UPDATE membership SET placed_by = 'ai'", [])
@@ -1566,6 +1513,18 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         assert_eq!(db.proposals().unwrap().len(), 1);
         db.undo().unwrap();
         assert_eq!(db.groups(Section::Posts).unwrap()[0].name, "Food");
+    }
+
+    #[test]
+    fn undoing_an_older_step_does_not_bring_back_a_merge_suggestion() {
+        let dir = test_dir("db-old-merge");
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        db.create_group("Food", None, Section::Posts).unwrap();
+        let sql =
+            "UPDATE undo SET state = json_set(state, '$.used', json('[[7, null, 1, \"Home\"]]'))";
+        db.conn.execute(sql, []).unwrap();
+        db.undo().unwrap();
+        assert_eq!(number(&db.conn, "SELECT count(*) FROM proposals"), 0);
     }
 
     #[test]

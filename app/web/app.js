@@ -1022,10 +1022,10 @@ async function organise() {
     let ids = [];
     const pick = (chosen) => {
       ids = chosen;
-      cost.textContent = `Up to ${plural(Math.ceil(ids.length / 40) + 1, "request")} to Claude, using your own Claude account. Posts you placed by hand are skipped.`;
+      cost.textContent = `Up to ${plural(Math.ceil(ids.length / 40), "request")} to Claude, using your own Claude account.`;
     };
     pick(scopes[first][1]);
-    return [dialogHead("Organise with AI", "Claude suggests groups, new groups and merges. Nothing moves until you apply it.", close, "auto_awesome"),
+    return [dialogHead("Organise with AI", "Claude suggests a folder for each post, from the folders you have. Nothing moves until you apply it.", close, "auto_awesome"),
       h("form", { onsubmit: (e) => { e.preventDefault(); close({ posts: ids, note: note.value }); } },
         h("div", { className: "dialog-body", role: "radiogroup", ariaLabel: "Which posts" },
           ...scopes.map(([name, posts], i) => h("label", { className: "option" },
@@ -1045,7 +1045,7 @@ async function review() {
       const box = h("input", { type: "checkbox", className: "check", checked: true, id: `proposal-${proposal.id}`, onchange: count });
       const element = h("div", { className: "proposal" }, box,
         h("label", { htmlFor: box.id },
-          h("p", {}, h("strong", {}, proposal.post ? by(proposal) : "Whole folder"), proposal.post ? ` "${titleOf(proposal)}"` : " and its posts"),
+          h("p", {}, h("strong", {}, by(proposal)), ` "${titleOf(proposal)}"`),
           h("span", { className: "change" }, proposal.change)),
         h("button", { className: "icon", ariaLabel: `Dismiss: ${proposal.change}`, title: "Dismiss", onclick: () => dismiss([proposal.id]) }, icon("close")));
       return { id: proposal.id, box, element };
@@ -1075,7 +1075,7 @@ async function review() {
   if (!answer) return;
   await change("/api/proposals", { action: "apply", ids: answer }, ({ changed }) => changed === answer.length
     ? `Applied ${plural(changed, "suggestion")}.`
-    : `Applied ${changed} of ${answer.length}. The others touched posts you placed by hand.`);
+    : `Applied ${changed} of ${answer.length}. The other posts had moved in the meantime.`);
   loadAi();
 }
 

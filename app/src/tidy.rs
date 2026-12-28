@@ -1345,10 +1345,7 @@ pub(crate) mod tests {
             )
             .unwrap();
         add(&db, 5, 4, "import");
-        let place = |post, from, into| {
-            db.suggest(&db::Suggestion::Place { post, from, into })
-                .unwrap()
-        };
+        let place = |post, from, into| db.suggest(post, from, into).unwrap();
         place(3, Some(2), "Walks / Easy");
         place(4, None, "Walks");
         place(5, None, "Hikes");

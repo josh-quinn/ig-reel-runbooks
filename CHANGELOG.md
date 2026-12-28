@@ -3,6 +3,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 ### Changed
 - An import files only posts without a folder. A filed post that joins another collection stays where it is. See ADR 0011.
+- AI also suggests folders for posts that you placed by hand, and only folders that exist.
 ### Fixed
 - A collection renamed on Instagram no longer comes back as a second folder when Instagram's own export is imported.
 - Importing posts or filing new runbooks no longer clears the list of changes that Undo can take back.

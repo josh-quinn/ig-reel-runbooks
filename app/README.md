@@ -41,8 +41,8 @@ the app loads nothing from Instagram.
 
 **AI.** Prompts and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
 the post's caption, comments, creator and any transcript; a folder suggestion sends creator, type, the start of the caption and
-your folder names. Nothing moves until you apply a suggestion, and posts you placed yourself are
-skipped. Every folder change can be undone, the last 20 of them, with the Undo button or Cmd+Z. Importing keeps
+your folder names. Nothing moves until you apply a suggestion, also for
+posts you placed yourself. Every folder change can be undone, the last 20 of them, with the Undo button or Cmd+Z. Importing keeps
 that list: undoing an older change leaves the imported posts in place.
 
 **Appearance.** The sun or moon in the header opens a choice of light or dark, and of the bordered style (the default) or a plain

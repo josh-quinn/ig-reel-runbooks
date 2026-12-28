@@ -1,6 +1,6 @@
-//! Runs Claude Code with no tools on one post, or on batches of posts to suggest groups.
+//! Runs Claude Code with no tools: on one post, on batches of posts to suggest folders, or to plan the folder tree.
 
-use crate::db::{Filter, Post, Section, Suggestion};
+use crate::db::{Filter, Post, Section};
 use crate::making::Maker;
 use crate::planning::{self, BATCH};
 use crate::tidy::{self, State as PlanState};
@@ -354,63 +354,30 @@ impl Worker {
         db.save_result(id, label, prompt, answer, transcript)
     }
 
+    /// Suggests a folder for each post, from the folders there are. New ones come from a plan, see `tidy`.
     fn organise(&self, db: &mut Db, config: &Config, ids: &[i64], note: &str) -> Result<usize> {
+        let groups = db.groups(Section::Posts)?;
+        if groups.is_empty() {
+            return Err("There are no folders yet. Make one first, then ask again.".into());
+        }
         let posts = db.open_to_suggestions(ids)?;
         if posts.is_empty() {
             return Err(
-                "Nothing to suggest: you placed these posts yourself, or they already have a suggestion waiting."
-                    .into(),
+                "Nothing to suggest: these posts already have a suggestion waiting.".into(),
             );
         }
-        let total = posts.len().div_ceil(BATCH) + 1;
-        self.progress(0, total);
-        let groups = db.groups(Section::Posts)?;
-        let names: Vec<&str> = groups.iter().map(|g| g.path.as_str()).collect();
-        let step = posts.len().div_ceil(400);
-        let plan: Plan = serde_json::from_value(self.ask(
-            config,
-            RULES,
-            &json!({
-                "task": "Plan the groups for this library. Prefer existing groups. Name a new group only when several \
-                         posts need it. Suggest a merge only for groups that clearly mean the same thing.",
-                "owner_note": note,
-                "groups": groups.iter().map(|g| json!({"name": g.path, "posts": g.count})).collect::<Vec<_>>(),
-                "posts": posts.iter().step_by(step).map(|p| brief(p, 120)).collect::<Vec<_>>(),
-            }),
-            Some(json!({"type": "object", "required": ["new_groups", "merges"], "properties": {
-                "new_groups": {"type": "array", "items": {"type": "string"}},
-                "merges": {"type": "array", "items": {"type": "object", "required": ["from", "into"], "properties": {
-                    "from": {"type": "string"}, "into": {"type": "string"}}}}}})),
-        )?)?;
+        let total = posts.len().div_ceil(BATCH);
+        let allowed: Vec<&str> = groups.iter().map(|g| g.path.as_str()).collect();
         let mut found = 0;
-        for merge in &plan.merges {
-            let from = groups.iter().find(|g| same(&g.path, &merge.from));
-            let into = groups.iter().find(|g| same(&g.path, &merge.into));
-            if let (Some(from), Some(into)) = (from, into)
-                && from.id != into.id
-            {
-                found += db.suggest(&Suggestion::Merge {
-                    from: from.id,
-                    into: &into.path,
-                })?;
-            }
-        }
-        let mut allowed: Vec<String> = names.iter().map(ToString::to_string).collect();
-        for name in plan.new_groups.iter().map(|n| n.trim()) {
-            let fits = !name.is_empty() && name.chars().count() <= 40;
-            if fits && !allowed.iter().any(|a| same(a, name)) {
-                allowed.push(name.to_string());
-            }
-        }
         for (number, batch) in posts.chunks(BATCH).enumerate() {
-            self.progress(number + 1, total);
+            self.progress(number, total);
             let answer = self.ask(
                 config,
                 RULES,
                 &json!({
-                    "task": "For each post choose the best group from `allowed`. Use `move` when it belongs there \
+                    "task": "For each post choose the best folder from `allowed`. Use `move` when it belongs there \
                              instead of where it is, `add` when it belongs in both, `keep` when nothing should change \
-                             or no group fits.",
+                             or no folder fits.",
                     "owner_note": note,
                     "allowed": allowed,
                     "posts": batch.iter().map(|p| {
@@ -443,11 +410,7 @@ impl Worker {
                     ("move", [only]) => Some(*only),
                     _ => None,
                 };
-                found += db.suggest(&Suggestion::Place {
-                    post: post.id,
-                    from,
-                    into: name,
-                })?;
+                found += db.suggest(post.id, from, name)?;
             }
         }
         Ok(found)
@@ -517,18 +480,6 @@ pub fn ask(
         Some(_) => reply["structured_output"].clone(),
         None => reply["result"].clone(),
     })
-}
-
-#[derive(Deserialize)]
-struct Plan {
-    new_groups: Vec<String>,
-    merges: Vec<Merge>,
-}
-
-#[derive(Deserialize)]
-struct Merge {
-    from: String,
-    into: String,
 }
 
 #[derive(Deserialize)]
@@ -937,54 +888,58 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
     }
 
     #[test]
-    fn suggests_only_known_groups_and_never_touches_the_owners_posts() {
-        // The plan names one new group. The batch answers for every post, with one unknown group and one unknown post.
-        let script = r#"case "$IN" in
-*new_groups*|*"Plan the groups"*) echo '{"structured_output":{"new_groups":["Home"],"merges":[{"from":"travel","into":"Food"},{"from":"Nope","into":"Food"}]}}';;
-*) echo '{"structured_output":{"posts":[{"id":1,"action":"move","group":"home"},{"id":4,"action":"move","group":"Home"},{"id":7,"action":"move","group":"Invented"},{"id":8,"action":"add","group":"HOME"},{"id":9,"action":"keep","group":"Food"},{"id":999,"action":"move","group":"Food"}]}}';;
-esac"#;
-        let (_, mut db, worker, _) = setup("ai-organise", script);
-        let food = db
-            .groups(Section::Posts)
-            .unwrap()
-            .iter()
-            .find(|g| g.name == "Food")
-            .unwrap()
-            .id;
-        db.place(&[4], &[food], &[], true).unwrap();
+    fn files_posts_only_into_known_folders_also_those_placed_by_hand() {
+        // The answer covers every post, with one unknown folder and one unknown post.
+        let script = r#"echo '{"structured_output":{"posts":[{"id":1,"action":"add","group":"travel"},{"id":4,"action":"move","group":"Travel"},{"id":7,"action":"move","group":"Invented"},{"id":8,"action":"add","group":"FOOD"},{"id":9,"action":"keep","group":"Food"},{"id":999,"action":"move","group":"Food"}]}}'"#;
+        let (_, mut db, worker, dir) = setup("ai-organise", script);
+        let groups = db.groups(Section::Posts).unwrap();
+        let id = |name: &str| groups.iter().find(|g| g.name == name).unwrap().id;
+        let (food, code, travel) = (id("Food"), id("Code"), id("Travel"));
+        db.place(&[1, 4], &[food], &[], true).unwrap();
+        db.place(&[8], &[], &[food, code, travel], false).unwrap();
         let posts: Vec<i64> = (1..=12).collect();
         let note = String::new();
-        worker.add(Job::Organise { posts, note }).unwrap();
+        let organise = Job::Organise { posts, note };
+        worker.add(organise.clone()).unwrap();
         assert_eq!(finish(&worker).organise_message, None);
+        let input = std::fs::read_to_string(dir.join("input")).unwrap();
+        assert_eq!(input.lines().count(), 1, "one request for 12 posts");
         let found = db.proposals().unwrap();
-        let changes: Vec<(Option<i64>, &str)> =
-            found.iter().map(|p| (p.post, p.change.as_str())).collect();
-        assert_eq!(
-            changes,
-            [
-                (None, "Merge Travel → Food"),
-                (Some(1), "Add folder: Home"),
-                (Some(8), "Unsorted → Home")
-            ]
-        );
+        let changes: Vec<(i64, &str)> = found.iter().map(|p| (p.post, p.change.as_str())).collect();
+        let expected = [
+            (1, "Add folder: Travel"),
+            (4, "Food → Travel"),
+            (8, "Unsorted → Food"),
+        ];
+        assert_eq!(changes, expected);
         // Nothing changed yet, and only the ticked suggestion is applied.
-        assert_eq!(db.groups(Section::Posts).unwrap().len(), 3);
-        assert_eq!(db.apply(&[found[2].id]).unwrap(), 1);
-        let names: Vec<String> = db
-            .groups(Section::Posts)
-            .unwrap()
-            .into_iter()
-            .map(|g| g.name)
-            .collect();
-        assert_eq!(names, ["Code", "Food", "Home", "Travel"]);
+        assert_eq!(db.post(4).unwrap().groups, [food]);
+        assert_eq!(db.apply(&[found[1].id]).unwrap(), 1);
+        assert_eq!(db.post(4).unwrap().groups, [travel]);
         assert_eq!(db.proposals().unwrap().len(), 2);
-        // Undo takes back the new group and offers the suggestion again.
+        // Undo offers the suggestion again.
         db.undo().unwrap();
-        assert_eq!(db.groups(Section::Posts).unwrap().len(), 3);
+        assert_eq!(db.post(4).unwrap().groups, [food]);
         assert_eq!(db.proposals().unwrap().len(), 3);
-        // The owner places a post after the suggestion was made: applying it changes nothing.
-        db.place(&[1], &[food], &[], true).unwrap();
+        // The owner moves the post after the suggestion was made: it no longer applies.
+        db.place(&[4], &[code], &[], true).unwrap();
         assert_eq!(db.apply(&[found[1].id]).unwrap(), 0);
-        assert_eq!(db.post(1).unwrap().groups, [food]);
+        assert_eq!(db.post(4).unwrap().groups, [code]);
+    }
+
+    #[test]
+    fn filing_needs_a_folder_and_sends_nothing_without_one() {
+        let (_, mut db, worker, dir) = setup("ai-no-folders", "echo '{}'");
+        for group in db.groups(Section::Posts).unwrap() {
+            db.delete_group(group.id).unwrap();
+        }
+        let (posts, note) = (vec![1], String::new());
+        worker.add(Job::Organise { posts, note }).unwrap();
+        let message = finish(&worker).organise_message.unwrap();
+        assert!(
+            message.starts_with("There are no folders yet."),
+            "{message}"
+        );
+        assert!(!dir.join("input").exists());
     }
 }
