@@ -209,9 +209,15 @@ pub fn sort(
     let from: BTreeSet<i64> = batch.iter().map(|row| row.0).collect();
     let homes = plan.folders.iter().filter(|h| from.contains(&h.id));
     let allowed: HashMap<i64, &[String]> = homes.map(|h| (h.id, &h.sort[..])).collect();
+    let stay = |id: &i64| {
+        plan.folders
+            .iter()
+            .find(|h| h.id == *id)
+            .map(|h| path(&h.to))
+    };
     let choices: Vec<Value> = allowed
         .iter()
-        .map(|(id, keys)| json!({"from": id, "to": keys.iter().map(|k| json!({"key": k, "folder": path(k)})).collect::<Vec<_>>()}))
+        .map(|(id, keys)| json!({"from": id, "stay": stay(id), "to": keys.iter().map(|k| json!({"key": k, "folder": path(k)})).collect::<Vec<_>>()}))
         .collect();
     let rows: Vec<Value> = batch
         .iter()
@@ -224,8 +230,9 @@ pub fn sort(
         })
         .collect();
     let input = json!({
-        "task": "Sort these posts. For each row choose the key of the folder that fits it best, only from the `choices` with \
-                 the same `from`. Use null when none of them fits.",
+        "task": "Sort these posts. Each row has the `choices` with the same `from`. Its post stays in the folder `stay` unless it \
+                 is clearly about the narrower subject of a folder in `to`: then answer with the key of that folder. Answer \
+                 null for a post that stays, for one about the subject of `stay` in general, and when in doubt.",
         "owner_note": note,
         "choices": choices,
         "posts": rows,
@@ -514,6 +521,8 @@ mod tests {
             of_code["to"],
             json!([{"key": "git", "folder": "Code / Git"}])
         );
+        // Where a post stays when it fits none of them. Without it everything goes to the closest one.
+        assert_eq!(of_code["stay"], "Code");
         assert!(sort(&|_, _| Ok(Value::Null), &split, &all, &posts, "").is_err());
     }
 

@@ -43,6 +43,6 @@ Each group ends in a working app, with `make check` passing and its own commits.
 
 ## 6. Trial
 
-- [ ] 6.1 Tidy a copy of the owner's library with the real Claude, after the owner's yes; report folders before and after, requests and misplaced posts in a sample of 50, without names of folders in the repository
-- [ ] 6.2 On that copy import a newer export in both formats and undo; compare the number of posts and folders with what is expected
-- [ ] 6.3 Repeat the audit in design.md on the finished screens; no finding of severity 3 or higher is left
+- [x] 6.1 Tidy a copy of the owner's library with the real Claude, after the owner's yes; report folders before and after, requests and misplaced posts in a sample of 50, without names of folders in the repository
+- [x] 6.2 On that copy import a newer export in both formats and undo; compare the number of posts and folders with what is expected
+- [x] 6.3 Repeat the audit in design.md on the finished screens; no finding of severity 3 or higher is left
