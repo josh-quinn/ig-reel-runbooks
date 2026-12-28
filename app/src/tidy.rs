@@ -495,18 +495,30 @@ fn planned(conn: &Connection, section: Section) -> Result<(State, Outcome)> {
 }
 
 impl Db {
-    /// Replaces the plan of the section. The posts of its folders marked for it are still to be sorted.
+    /// Starts over: the former plan of the section is gone.
+    pub fn start_plan(&self, section: Section, note: &str) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO plans (section, state, note) VALUES (?, ?, ?)";
+        self.conn
+            .execute(sql, [section.name(), State::Planning.name(), note])?;
+        Ok(())
+    }
+
+    /// Replaces the plan of the section. The posts of its folders marked for it are still to be sorted. That it covers every
+    /// folder was checked with the folders it was asked for, because others can be made while AI answers.
     pub fn save_plan(&self, section: Section, note: &str, plan: &Plan) -> Result<()> {
-        let known = present(&self.conn, section)?.into_keys().collect();
-        if let [first, ..] = &faults(plan, &known)[..] {
+        let covered = plan.folders.iter().map(|h| h.id).collect();
+        if let [first, ..] = &faults(plan, &covered)[..] {
             return Err(first.clone().into());
         }
-        let sql = "INSERT OR REPLACE INTO plans (section, state, note, plan) VALUES (?, ?, ?, ?)";
-        let plan = serde_json::to_string(plan)?;
-        self.conn.execute(
-            sql,
-            params![section.name(), State::Planning.name(), note, plan],
-        )?;
+        self.start_plan(section, note)?;
+        self.set_plan(section, "plan", &serde_json::to_string(plan)?)
+    }
+
+    /// A run that was going on when the app closed can be continued like one that failed.
+    pub fn interrupted_plans(&self) -> Result<()> {
+        let sql = "UPDATE plans SET state = 'failed', reason = ? WHERE state = 'planning'";
+        let reason = "The app was closed before the plan was ready.";
+        self.conn.execute(sql, [reason])?;
         Ok(())
     }
 
@@ -886,7 +898,7 @@ pub(crate) mod tests {
             db.save_plan(
                 Section::Posts,
                 "",
-                &plan(&[("a", "Outdoors", "")], &[(1, "a", &[])])
+                &plan(&[("a", "Outdoors", "")], &[(1, "b", &[]), (2, "a", &[])])
             )
             .is_err()
         );
@@ -1281,6 +1293,26 @@ pub(crate) mod tests {
         assert_eq!(now(&db), tree(expected));
         db.undo().unwrap();
         assert_eq!(now(&db), before);
+    }
+
+    #[test]
+    fn a_folder_made_while_ai_was_planning_does_not_spoil_the_plan() {
+        let mut db = library(
+            "meanwhile",
+            &[("Hikes", &[1]), ("Surf", &[2]), ("New", &[3])],
+        );
+        // The plan was asked for before New was made, and for a folder 9 that is gone.
+        let all = plan(
+            &[("out", "Outdoors", "")],
+            &[(1, "out", &[]), (2, "out", &[]), (9, "out", &[])],
+        );
+        check(
+            &mut db,
+            &all,
+            &[],
+            &Choices::default(),
+            &[("New", &[3]), ("Outdoors", &[1, 2])],
+        );
     }
 
     #[test]

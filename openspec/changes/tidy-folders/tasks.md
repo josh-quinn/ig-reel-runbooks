@@ -20,9 +20,9 @@ Each group ends in a working app, with `make check` passing and its own commits.
 
 ## 3. Ask Claude
 
-- [ ] 3.1 Describe the folders for the plan; test sizes, hashtags, captions and the cut for large trees
-- [ ] 3.2 Request the plan, check it, ask once for a correction; tests with a stand-in for a good, a corrected and a twice wrong answer
-- [ ] 3.3 Sort posts of folders marked for it in stored batches, with stop and continue; test that continuing sends only what is missing
+- [x] 3.1 Describe the folders for the plan; test sizes, hashtags, captions and the cut for large trees
+- [x] 3.2 Request the plan, check it, ask once for a correction; tests with a stand-in for a good, a corrected and a twice wrong answer
+- [x] 3.3 Sort posts of folders marked for it in stored batches, with stop and continue; test that continuing sends only what is missing
 - [ ] 3.4 Let AI file and move posts placed by hand; remove the old checks and single folder merges with their tests
 
 ## 4. Screens

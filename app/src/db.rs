@@ -86,7 +86,7 @@ const MOVE: [(&str, &str); 9] = [
 ];
 
 /// Posts and runbooks have folders of their own.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Section {
     #[default]

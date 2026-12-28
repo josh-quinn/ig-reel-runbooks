@@ -1,7 +1,9 @@
 //! Runs Claude Code with no tools on one post, or on batches of posts to suggest groups.
 
-use crate::db::{Post, Section, Suggestion};
+use crate::db::{Filter, Post, Section, Suggestion};
 use crate::making::Maker;
+use crate::planning::{self, BATCH};
+use crate::tidy::{self, State as PlanState};
 use crate::{Result, config::Config, db::Db, runbooks::FULLER, updating::Updater};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -12,7 +14,6 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-const BATCH: usize = 40;
 const TIMEOUT: Duration = Duration::from_secs(300);
 
 pub const RULES: &str = "You help the owner of a private library of saved social media posts. \
@@ -54,6 +55,11 @@ pub enum Job {
         posts: Vec<i64>,
         note: String,
     },
+    /// Plans the folder tree of a section. Without a note it continues the plan that failed or was stopped.
+    Tidy {
+        section: Section,
+        note: Option<String>,
+    },
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -63,6 +69,15 @@ pub struct Status {
     pub organising: Option<Progress>,
     pub errors: BTreeMap<i64, String>,
     pub organise_message: Option<String>,
+    pub tidying: Option<Tidying>,
+}
+
+/// The step of a running plan. `total` is 0 while the folders are planned, and then the number of batches to sort.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tidying {
+    pub section: Section,
+    pub done: usize,
+    pub total: usize,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -98,6 +113,7 @@ impl Worker {
             config,
         };
         let mut db = Db::open(&worker.config.database, &worker.config.data_dir)?;
+        db.interrupted_plans()?;
         let own = worker.clone();
         std::thread::spawn(move || {
             loop {
@@ -141,6 +157,16 @@ impl Worker {
                 state.status.organising = Some(Progress::default());
                 state.status.organise_message = None;
             }
+            Job::Tidy { section, .. } => {
+                if state.status.tidying.is_some() {
+                    return Err("AI is already planning folders.".into());
+                }
+                state.status.tidying = Some(Tidying {
+                    section: *section,
+                    done: 0,
+                    total: 0,
+                });
+            }
         }
         state.jobs.push_back(job);
         self.shared.1.notify_one();
@@ -154,6 +180,7 @@ impl Worker {
         state.stop = true;
         state.status.prompts.clear();
         state.status.organising = None;
+        state.status.tidying = None;
     }
 
     pub fn status(&self) -> Status {
@@ -181,7 +208,73 @@ impl Worker {
                     Err(error) => Some(error.to_string()),
                 };
             }
+            Job::Tidy { section, note } => {
+                let done = self.tidy(db, config, section, note.as_deref());
+                let stopped = self.state().stop;
+                let kept = match done {
+                    Ok(()) => db.plan_state(section, PlanState::Ready, None),
+                    Err(_) if stopped => {
+                        db.plan_state(section, PlanState::Failed, Some("You stopped it."))
+                    }
+                    Err(error) => {
+                        db.plan_state(section, PlanState::Failed, Some(&error.to_string()))
+                    }
+                };
+                if let Err(error) = kept {
+                    eprintln!("The state of the plan could not be saved: {error}");
+                }
+                // After a stop this may already belong to the next run.
+                if !stopped {
+                    self.state().status.tidying = None;
+                }
+            }
         }
+    }
+
+    /// Everything is saved as soon as it is there, so a run that ends early continues with what is missing.
+    fn tidy(&self, db: &Db, config: &Config, section: Section, note: Option<&str>) -> Result<()> {
+        if let Some(note) = note {
+            db.start_plan(section, note)?;
+        }
+        db.plan_state(section, PlanState::Planning, None)?;
+        let stored = db
+            .tidy_plan(section)?
+            .ok_or("There is no plan to continue.")?;
+        let now = tidy::present(&db.conn, section)?;
+        if now.is_empty() {
+            return Err("There are no folders to tidy.".into());
+        }
+        let posts = db.posts(&Filter::default())?;
+        let posts = posts.into_iter().map(|p| (p.id, p)).collect();
+        let ask = |input: &Value, shape| self.ask(config, RULES, input, Some(shape));
+        let plan = match stored.plan {
+            Some(plan) => plan,
+            None => {
+                let plan = planning::plan(&ask, &now, &posts, &stored.note)?;
+                db.save_plan(section, &stored.note, &plan)?;
+                plan
+            }
+        };
+        let mut sorted = stored.sorted;
+        let missing = planning::missing(&now, &plan, &sorted);
+        let batches = missing.chunks(BATCH);
+        let total = batches.len();
+        for (done, batch) in batches.enumerate() {
+            {
+                let mut state = self.state();
+                if state.stop {
+                    return Err("Stopped.".into());
+                }
+                state.status.tidying = Some(Tidying {
+                    section,
+                    done,
+                    total,
+                });
+            }
+            sorted.extend(planning::sort(&ask, &plan, batch, &posts, &stored.note)?);
+            db.save_sorted(section, &sorted)?;
+        }
+        Ok(())
     }
 
     fn answered(&self, post: i64, done: Result<()>) {
@@ -570,7 +663,6 @@ pub fn last_line(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Filter;
     use crate::{import, sample, test_dir};
     use std::os::unix::fs::PermissionsExt;
 
@@ -601,7 +693,8 @@ mod tests {
     fn finish(worker: &Worker) -> Status {
         for _ in 0..200 {
             let status = worker.status();
-            if status.prompts.is_empty() && status.organising.is_none() {
+            if status.prompts.is_empty() && status.organising.is_none() && status.tidying.is_none()
+            {
                 return status;
             }
             std::thread::sleep(Duration::from_millis(25));
@@ -702,6 +795,145 @@ mod tests {
         );
         let photo = posts.iter().find(|p| p.kind == "photo").unwrap();
         assert_eq!(transcript(&config, photo).unwrap(), None);
+    }
+
+    /// Food gets 200 posts, which the stand-in plans to sort: five requests. `special` is what it does at request `$N`.
+    fn large(name: &str, special: &str) -> (Config, Db, Worker, PathBuf) {
+        let script = format!(
+            r#"DIR=$(dirname "$0")
+case "$IN" in *"Plan a tidier"*) echo plan >> $DIR/log; cat $DIR/plan;;
+*) echo sort >> $DIR/log; N=$(grep -c sort $DIR/log)
+{special}
+echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
+        );
+        let (config, db, worker, dir) = setup(name, &script);
+        let groups = db.groups(Section::Posts).unwrap();
+        let food = groups.iter().find(|g| g.name == "Food").unwrap();
+        for id in 101..101 + 200 - food.count {
+            let sql =
+                "INSERT INTO posts VALUES (?1, 'P' || ?1, '', 'video', '', 'Soup', '', 0, 1, 0, 0)";
+            db.conn.execute(sql, [id]).unwrap();
+            let sql = "INSERT INTO membership VALUES (?, ?, 'import')";
+            db.conn.execute(sql, [id, food.id]).unwrap();
+        }
+        let folders: Vec<Value> = groups
+            .iter()
+            .map(|g| json!({"id": g.id, "to": "life", "sort": if g.id == food.id { json!(["soup"]) } else { json!([]) }}))
+            .collect();
+        let tree = json!([{"key": "life", "name": "Life", "parent": null}, {"key": "soup", "name": "Soup", "parent": "life"}]);
+        let plan = json!({"structured_output": {"tree": tree, "folders": folders}});
+        std::fs::write(dir.join("plan"), plan.to_string()).unwrap();
+        (config, db, worker, dir)
+    }
+
+    fn requests(dir: &Path) -> Vec<String> {
+        let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        log.lines().map(ToString::to_string).collect()
+    }
+
+    fn tidy(worker: &Worker, note: Option<&str>) {
+        let note = note.map(ToString::to_string);
+        let section = Section::Posts;
+        worker.add(Job::Tidy { section, note }).unwrap();
+    }
+
+    fn settled(db: &Db) -> crate::tidy::Stored {
+        for _ in 0..200 {
+            if let Some(stored) = db.tidy_plan(Section::Posts).unwrap()
+                && stored.state != PlanState::Planning
+            {
+                return stored;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("the plan did not settle");
+    }
+
+    #[test]
+    fn a_tidy_that_hits_a_limit_continues_with_what_is_missing() {
+        let limit = r#"if [ $N -eq 3 ]; then echo '{"is_error":true,"result":"You have hit your session limit"}'; exit 1; fi"#;
+        let (_, mut db, worker, dir) = large("tidy-limit", limit);
+        let before = db.groups(Section::Posts).unwrap().len();
+        tidy(&worker, Some("keep soup apart"));
+        assert!(
+            worker
+                .add(Job::Tidy {
+                    section: Section::Posts,
+                    note: None
+                })
+                .is_err()
+        );
+        finish(&worker);
+        let stored = settled(&db);
+        assert_eq!(stored.state, PlanState::Failed);
+        assert_eq!(
+            stored.reason.as_deref(),
+            Some("Claude stopped: You have hit your session limit")
+        );
+        assert_eq!(stored.sorted.len(), 80);
+        assert_eq!(db.groups(Section::Posts).unwrap().len(), before);
+        assert_eq!(requests(&dir), ["plan", "sort", "sort", "sort"]);
+        tidy(&worker, None);
+        finish(&worker);
+        let stored = settled(&db);
+        assert_eq!(
+            (stored.state, stored.reason, stored.sorted.len()),
+            (PlanState::Ready, None, 200)
+        );
+        assert_eq!(stored.note, "keep soup apart");
+        assert_eq!(
+            requests(&dir).len(),
+            4 + 3,
+            "the plan and two batches were not asked again"
+        );
+        // Nothing moved until now. The first post of each of the five batches was sorted into Soup.
+        assert_eq!(db.groups(Section::Posts).unwrap().len(), before);
+        db.tidy(Section::Posts).unwrap();
+        let groups = db.groups(Section::Posts).unwrap();
+        let found: Vec<(&str, i64)> = groups.iter().map(|g| (g.path.as_str(), g.count)).collect();
+        assert_eq!(found[1], ("Life / Soup", 5));
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn a_stopped_tidy_keeps_its_batches_and_a_new_one_starts_over() {
+        let wait = "if [ $N -eq 2 ]; then exec sleep 30; fi";
+        let (_, db, worker, dir) = large("tidy-stop", wait);
+        tidy(&worker, Some(""));
+        for _ in 0..200 {
+            if requests(&dir).len() == 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let step = Tidying {
+            section: Section::Posts,
+            done: 1,
+            total: 5,
+        };
+        assert_eq!(worker.status().tidying, Some(step));
+        worker.stop();
+        assert_eq!(worker.status().tidying, None);
+        let stored = settled(&db);
+        assert_eq!((stored.state, stored.sorted.len()), (PlanState::Failed, 40));
+        assert_eq!(stored.reason.as_deref(), Some("You stopped it."));
+        tidy(&worker, Some("again"));
+        finish(&worker);
+        assert_eq!(settled(&db).state, PlanState::Ready);
+        assert_eq!(requests(&dir).len(), 3 + 6);
+    }
+
+    #[test]
+    fn a_plan_that_was_running_when_the_app_closed_can_be_continued() {
+        let (config, db, _worker, _) = large("tidy-closed", "");
+        db.start_plan(Section::Posts, "note").unwrap();
+        let worker = Worker::start(config).unwrap();
+        let stored = settled(&db);
+        assert_eq!(stored.state, PlanState::Failed);
+        assert!(stored.reason.unwrap().contains("closed"));
+        tidy(&worker, None);
+        finish(&worker);
+        assert_eq!(settled(&db).state, PlanState::Ready);
     }
 
     #[test]
