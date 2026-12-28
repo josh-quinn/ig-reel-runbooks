@@ -7,7 +7,7 @@ Each group ends in a working app, with `make check` passing and its own commits.
 - [x] 1.1 File only posts without a folder; tests run the same new posts through both export formats and compare the folders
 - [x] 1.2 Recognise a renamed collection without an id; tests for a rename, a look-alike, a tie, and a source that still lists the old name
 - [x] 1.3 Make a folder for a new collection only when a post goes into it; test with a collection of filed posts
-- [ ] 1.4 Add an import to the stored undo steps; test that undoing after an import equals importing after the undo, also with a reused folder id
+- [x] 1.4 Add an import to the stored undo steps; test that undoing after an import equals importing after the undo, also with a reused folder id
 - [x] 1.5 Write ADR 11, which refers to ADR 9, and its index entry, README and changelog; `openspec validate --strict` passes
 
 ## 2. Plan and apply without AI

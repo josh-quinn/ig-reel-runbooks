@@ -2,7 +2,9 @@
 //! That tool alone writes `reels`, `extractions` and `notes`. A runbook is known here by the id of its post.
 
 use crate::Result;
-use crate::db::{Db, GROUPS_OF, Section, match_words, parse_ids};
+use crate::db::{
+    Db, GROUPS_OF, Section, catch_up, group_rows, match_words, parse_ids, unused_group_id,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 use serde::Serialize;
 
@@ -181,6 +183,7 @@ impl Db {
             return Ok(0);
         }
         let tx = self.conn.transaction()?;
+        let (before, mut seen) = (group_rows(&tx)?, Vec::new());
         add_missing_posts(&tx)?;
         let unfiled: Vec<(i64, String, Option<String>)> = {
             let mut statement = tx.prepare(&format!(
@@ -203,13 +206,13 @@ impl Db {
                 "INSERT OR IGNORE INTO imported VALUES (?, ?)",
                 [*post, link],
             )?;
+            seen.push((*post, link));
             if let Some(folder) = folder {
                 let sql = "INSERT OR IGNORE INTO membership VALUES (?, ?, 'import')";
                 tx.execute(sql, [*post, folder])?;
             }
         }
-        // An older snapshot would drop what was just filed.
-        tx.execute("DELETE FROM undo", [])?;
+        catch_up(&tx, &before, &seen)?;
         tx.commit()?;
         Ok(unfiled.len())
     }
@@ -254,9 +257,11 @@ fn link(tx: &Transaction, key: &str, word: &str, parent: Option<i64>) -> Result<
     let folder: i64 = match there {
         Some(id) => id,
         None => {
-            let sql = "INSERT INTO groups (name, parent_id, section) VALUES (?, ?, 'runbooks')";
-            tx.execute(sql, params![name, parent])?;
-            tx.last_insert_rowid()
+            let id = unused_group_id(tx)?;
+            let sql =
+                "INSERT INTO groups (id, name, parent_id, section) VALUES (?, ?, ?, 'runbooks')";
+            tx.execute(sql, params![id, name, parent])?;
+            id
         }
     };
     tx.execute(
@@ -401,6 +406,36 @@ pub(crate) mod tests {
         assert_eq!(db.runbooks("", None).unwrap().len(), 3);
         assert_eq!(db.groups(Section::Posts).unwrap().len(), posts_before);
         assert_eq!(db.file_runbooks().unwrap(), 0);
+    }
+
+    #[test]
+    fn undoing_after_new_runbooks_equals_filing_them_after_the_undo() {
+        let ready = |name: &str| {
+            let mut db = library(name);
+            db.file_runbooks().unwrap();
+            let (git, home) = (folder(&db, "Coding / Git"), folder(&db, "Home"));
+            db.rename_group(git, "Versions").unwrap();
+            db.delete_group(home).unwrap();
+            db
+        };
+        let new = |db: &mut Db| {
+            add(db, "Later1", "Rebase", "coding", &["git"], "");
+            add(db, "Later2", "Fix a tap", "home", &[], "");
+            add(db, "Later3", "Prune roses", "garden", &["roses"], "");
+            assert_eq!(db.file_runbooks().unwrap(), 3);
+        };
+        for steps in 1..=2 {
+            let mut late = ready(&format!("rb-undo-late-{steps}"));
+            new(&mut late);
+            let mut early = ready(&format!("rb-undo-early-{steps}"));
+            for _ in 0..steps {
+                late.undo().unwrap();
+                early.undo().unwrap();
+            }
+            new(&mut early);
+            assert_eq!(tree(&late), tree(&early), "{steps} steps");
+            assert!(tree(&late).contains(&("Garden / Roses".into(), 1)));
+        }
     }
 
     #[test]

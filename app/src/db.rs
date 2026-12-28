@@ -206,7 +206,7 @@ struct Snapshot {
 }
 
 /// id, name, parent, icon, section
-type GroupRow = (i64, String, Option<i64>, Option<String>, String);
+pub type GroupRow = (i64, String, Option<i64>, Option<String>, String);
 /// id, name, source id, group, section
 type FolderRow = (i64, String, Option<String>, Option<i64>, String);
 type Waiting = (i64, Option<i64>, Option<i64>, String);
@@ -221,11 +221,106 @@ fn waiting(conn: &Connection) -> Result<Vec<Waiting>> {
 
 const UNDO_STEPS: i64 = 20;
 
+pub fn group_rows(conn: &Connection) -> Result<Vec<GroupRow>> {
+    let sql = "SELECT id, name, parent_id, icon, section FROM groups";
+    rows(conn, sql, |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })
+}
+
+fn folder_rows(conn: &Connection) -> Result<Vec<FolderRow>> {
+    let sql = "SELECT id, name, source_id, group_id, section FROM folders ORDER BY id";
+    rows(conn, sql, |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })
+}
+
 /// The posts that are in a folder of posts.
 pub fn filed(conn: &Connection) -> Result<HashSet<i64>> {
     Ok(rows(conn, IN_POST_FOLDERS, |r| r.get(0))?
         .into_iter()
         .collect())
+}
+
+/// SQLite gives the id of a deleted folder to the next one, but an undo step can still bring the deleted one back.
+pub fn unused_group_id(tx: &Transaction) -> Result<i64> {
+    let sql = "SELECT 1 + max(
+        (SELECT ifnull(max(id), 0) FROM groups),
+        (SELECT ifnull(max(json_extract(g.value, '$[0]')), 0) FROM undo, json_each(undo.state, '$.groups') g))";
+    Ok(tx.query_row(sql, [], |r| r.get(0))?)
+}
+
+/// Adds what an import brought to every stored undo step, so that undoing equals having imported after the undo.
+/// `before` are the folders as they were before the import, `seen` its new placements as post and link.
+pub fn catch_up(tx: &Transaction, before: &[GroupRow], seen: &[(i64, i64)]) -> Result<()> {
+    let (groups, links) = (group_rows(tx)?, folder_rows(tx)?);
+    let steps: Vec<(i64, String)> = rows(tx, "SELECT id, state FROM undo", |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    for (step, state) in steps {
+        let mut then: Snapshot = serde_json::from_str(&state)?;
+        // Where a folder of today was at that step: itself, the one its link fed, or none.
+        let mut moved: HashMap<i64, i64> = HashMap::new();
+        let place_then = |then: &Snapshot, moved: &HashMap<i64, i64>, id: i64| {
+            let itself = then.groups.iter().find(|g| g.0 == id).map(|g| g.0);
+            let fed = || {
+                let link = links.iter().find(|l| l.3 == Some(id))?.0;
+                then.folders.iter().find(|l| l.0 == link)?.3
+            };
+            moved.get(&id).copied().or(itself).or_else(fed)
+        };
+        for (id, name, parent, icon, section) in &groups {
+            if before.iter().any(|g| g.0 == *id) {
+                continue;
+            }
+            let parent = parent.and_then(|p| place_then(&then, &moved, p));
+            let same = then
+                .groups
+                .iter()
+                .find(|g| (&g.1, g.2, &g.4) == (name, parent, section));
+            match same {
+                Some(there) => {
+                    moved.insert(*id, there.0);
+                }
+                None => {
+                    let row = (*id, name.clone(), parent, icon.clone(), section.clone());
+                    then.groups.push(row);
+                }
+            }
+        }
+        for (id, name, source, group, section) in &links {
+            if let Some(link) = then.folders.iter_mut().find(|l| l.0 == *id) {
+                (link.1, link.2) = (name.clone(), source.clone());
+            } else {
+                let group = group.and_then(|g| place_then(&then, &moved, g));
+                let row = (*id, name.clone(), source.clone(), group, section.clone());
+                then.folders.push(row);
+            }
+        }
+        // By the same rule as the import itself: only posts without a folder in that section get one.
+        let section_of: HashMap<i64, &str> =
+            then.groups.iter().map(|g| (g.0, g.4.as_str())).collect();
+        let filed: HashSet<(i64, &str)> = then
+            .membership
+            .iter()
+            .filter_map(|(post, group, _)| Some((*post, *section_of.get(group)?)))
+            .collect();
+        let mut added = Vec::new();
+        for (post, link) in seen {
+            let link = then.folders.iter().find(|l| l.0 == *link);
+            if let Some((.., Some(group), section)) = link
+                && !filed.contains(&(*post, section.as_str()))
+            {
+                added.push((*post, *group, "import".to_string()));
+            }
+        }
+        added.sort();
+        added.dedup();
+        then.membership.extend(added);
+        let sql = "UPDATE undo SET state = ? WHERE id = ?";
+        tx.execute(sql, params![serde_json::to_string(&then)?, step])?;
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -404,16 +499,8 @@ impl Db {
     ) -> Result<T> {
         let tx = self.conn.transaction()?;
         let mut before = Snapshot {
-            groups: rows(
-                &tx,
-                "SELECT id, name, parent_id, icon, section FROM groups",
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )?,
-            folders: rows(
-                &tx,
-                "SELECT id, name, source_id, group_id, section FROM folders",
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )?,
+            groups: group_rows(&tx)?,
+            folders: folder_rows(&tx)?,
             membership: rows(
                 &tx,
                 "SELECT post_id, group_id, placed_by FROM membership",

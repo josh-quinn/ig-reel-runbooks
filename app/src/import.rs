@@ -72,6 +72,7 @@ fn bring_in(
     };
     let pictures = db.pictures.clone();
     let tx = db.conn.transaction()?;
+    let folders = db::group_rows(&tx)?;
     let mut ids = HashMap::new();
     let mut fresh = HashSet::new();
     let take = |entry: &Entry| -> Result<(i64, bool)> {
@@ -127,10 +128,7 @@ fn bring_in(
     }
     let (seen, placed) = place(&tx, &collections, &ids, &fresh)?;
     done.placed = placed;
-    if done.new + seen > 0 {
-        // An older snapshot would drop the placements just imported.
-        tx.execute("DELETE FROM undo", [])?;
-    }
+    db::catch_up(&tx, &folders, &seen)?;
     record(&tx, &done)?;
     tx.commit()?;
     Ok(done)
@@ -366,13 +364,13 @@ fn replace_comments(tx: &Transaction, id: i64, row: &Value) -> Result<()> {
 }
 
 /// Adds each post without a folder to the folders that its collections feed. Instagram decides which posts come in, the app
-/// where they live (docs/adr/0011). Returns how many placements were never seen before, and how many were made.
+/// where they live (docs/adr/0011). Returns the placements never seen before, as post and link, and how many were made.
 fn place(
     tx: &Transaction,
     collections: &[Collection],
     posts: &HashMap<String, i64>,
     fresh: &HashSet<i64>,
-) -> Result<(usize, usize)> {
+) -> Result<(Vec<(i64, i64)>, usize)> {
     let inside: Vec<HashSet<i64>> = collections
         .iter()
         .map(|c| {
@@ -382,7 +380,7 @@ fn place(
         .collect();
     let filed = db::filed(tx)?;
     let links = links(tx, collections, &inside, fresh)?;
-    let (mut seen, mut placed) = (0, 0);
+    let (mut seen, mut placed) = (Vec::new(), 0);
     for ((collection, link), inside) in collections.iter().zip(links).zip(&inside) {
         let link = match link {
             Some(link) => link,
@@ -394,7 +392,7 @@ fn place(
             if tx.execute(sql, [post, link])? == 0 {
                 continue;
             }
-            seen += 1;
+            seen.push((post, link));
             if !filed.contains(&post) {
                 placed += tx.execute(
                     "INSERT OR IGNORE INTO membership SELECT ?, group_id, 'import' FROM folders
@@ -486,8 +484,8 @@ fn renamed(
 /// A new collection feeds the top level folder of its name, which is made if needed.
 fn new_link(tx: &Transaction, collection: &Collection) -> Result<i64> {
     tx.execute(
-        "INSERT OR IGNORE INTO groups (name) VALUES (?)",
-        [&collection.name],
+        "INSERT OR IGNORE INTO groups (id, name) VALUES (?, ?)",
+        params![db::unused_group_id(tx)?, collection.name],
     )?;
     tx.execute(
         "INSERT INTO folders (name, source_id, group_id) SELECT name, ?, id FROM groups
@@ -1102,6 +1100,70 @@ mod tests {
                 .1;
             assert!(inside.contains(&"N1".to_string()), "{name}");
         }
+    }
+
+    #[test]
+    fn undoing_after_an_import_equals_importing_after_the_undo() {
+        let ready = |name: &str| {
+            let (mut db, export) = library(name);
+            run(&mut db, &export).unwrap();
+            let (food, code) = (group(&db, "Food"), group(&db, "Code"));
+            let travel = group(&db, "Travel");
+            db.rename_group(code, "Programming").unwrap();
+            db.merge_groups(food, code).unwrap();
+            // The highest id becomes free, which SQLite would give to the next folder.
+            db.delete_group(travel).unwrap();
+            let codes: &[&str] = &["NEW1", "SAMPLE11"];
+            let dir = news(
+                &export,
+                &[
+                    ("NEW1", 2_000_000_000, false),
+                    ("NEW2", 2_000_000_001, false),
+                ],
+                &[
+                    ("1", "Food", 5, codes),
+                    ("2", "Travel", 3, &["NEW2"]),
+                    ("3", "Cars", 1, &["NEW1"]),
+                ],
+            );
+            (db, dir)
+        };
+        for steps in 1..=3 {
+            let (mut late, dir) = ready(&format!("undo-late-{steps}"));
+            run(&mut late, &dir).unwrap();
+            let (mut early, dir) = ready(&format!("undo-early-{steps}"));
+            for _ in 0..steps {
+                late.undo().unwrap();
+                early.undo().unwrap();
+            }
+            run(&mut early, &dir).unwrap();
+            assert_eq!(tree(&late), tree(&early), "{steps} steps");
+        }
+    }
+
+    #[test]
+    fn undo_steps_follow_several_imports() {
+        let (mut db, export) = library("undo-twice");
+        run(&mut db, &export).unwrap();
+        db.merge_groups(group(&db, "Food"), group(&db, "Code"))
+            .unwrap();
+        for (code, name) in [("NEW1", "Food"), ("NEW2", "Cars"), ("NEW3", "Cars")] {
+            run(
+                &mut db,
+                &news(
+                    &export,
+                    &[(code, 2_000_000_000, false)],
+                    &[(name, name, 1, &[code])],
+                ),
+            )
+            .unwrap();
+        }
+        db.undo().unwrap();
+        assert!(tree(&db).contains(&folder(
+            "Food",
+            &["NEW1", "SAMPLE00", "SAMPLE04", "SAMPLE08"]
+        )));
+        assert!(tree(&db).contains(&folder("Cars", &["NEW2", "NEW3"])));
     }
 
     #[test]

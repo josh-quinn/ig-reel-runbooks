@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - An import files only posts without a folder. A filed post that joins another collection stays where it is. See ADR 0011.
 ### Fixed
 - A collection renamed on Instagram no longer comes back as a second folder when Instagram's own export is imported.
+- Importing posts or filing new runbooks no longer clears the list of changes that Undo can take back.
 
 ## [1.0.0] - 2026-12-26
 The command and the app are one product, Reel Runbooks.
