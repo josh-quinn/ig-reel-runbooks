@@ -8,8 +8,9 @@ reel-runbooks app                                   # then open http://127.0.0.1
 ```
 
 No export yet? `reel-runbooks-app sample /tmp/sample-export` writes made-up posts to import.
-Importing again adds new posts and keeps your own folders, names, icons and order. A collection that you renamed or moved
-here is still recognised.
+Importing again adds new posts and keeps your own folders, names, icons and order. A collection is still recognised after you rename,
+move or merge its folder here, or rename it on Instagram. Only posts without a folder are filed, so a post stays where you put it
+([ADR 11](../docs/adr/0011-let-instagram-bring-posts-and-the-app-place-them.md)).
 
 **Updating.** "Update" at the foot of the sidebar fetches new saves and changed collections from Instagram. It stops at the first
 saves it knows. The "..." button beside it offers a full check, which also finds posts that you swapped between collections.
@@ -21,6 +22,7 @@ range All time) and takes its `saved_posts.json` and `saved_collections.json`. T
 
 **Folders.** Drag a folder onto another one to combine both in a new folder. If the target is empty or already has folders in it,
 the dragged folder moves inside instead. Drag a folder onto the "Folders" heading to take it back to the top level.
+Drag it to the edge between two folders to put it there. A level that you never ordered stays in alphabetical order.
 Double-click a name to change it and an icon to pick another. The "..." button and a right-click offer the same without dragging.
 An open folder shows the posts of every folder in it.
 
@@ -38,11 +40,25 @@ transcribe, so use the Runbook prompt for them.
 **Playing.** "Play video" and "Swipe through" on the picture of an open post load Instagram's own player. Before that press
 the app loads nothing from Instagram.
 
-**AI.** Prompts and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
-the post's caption, comments, creator and any transcript; a folder suggestion sends creator, type, the start of the caption and
-your folder names. Nothing moves until you apply a suggestion, and posts you placed yourself are
-skipped. Every folder change can be undone, the last 20 of them, with the Undo button or Cmd+Z. Importing clears that
-list.
+**Tidying.** "Tidy folders" asks Claude for a clearer folder tree: broader folders, merged duplicates, large folders split and no
+empty ones. The review shows the folders now and after. Untick what should stay as it is, and double-click a planned folder or press
+F2 to rename it. Your choices are kept until you apply or discard the plan. A run that stops early, for example at a usage limit,
+continues with what is missing. Before applying, the app copies the database to a file ending in `.before-tidy`, which the next tidy
+replaces. Runbooks have the same button for their own folders, and new runbooks follow the tidied ones.
+"Organize folder" in the menu of a folder does this for that folder alone: it keeps its name and place, and nothing outside it
+changes. One plan waits at a time for posts and one for runbooks, so a new plan replaces the waiting one.
+
+The same dialog files unsorted, selected or new posts into the folders you have. New posts of a folder that has folders inside it
+wait there until you sort them.
+
+**AI.** Prompts, plans and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
+the post's caption, comments, creator and any transcript. A plan sends each folder's name, number of posts, common hashtags and a few
+captions, and for folders that it splits also the creator, hashtags and start of the caption of each post. For runbooks it
+sends title, summary and topics instead of caption and hashtags. A folder suggestion sends creator, type, the start of the caption
+and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
+
+**Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
+Importing keeps that list: undoing an older change leaves the imported posts in place.
 
 **Appearance.** The sun or moon in the header opens a choice of light or dark, and of the bordered style (the default) or a plain
 one. The browser remembers both.

@@ -2,7 +2,9 @@
 //! That tool alone writes `reels`, `extractions` and `notes`. A runbook is known here by the id of its post.
 
 use crate::Result;
-use crate::db::{Db, GROUPS_OF, Section, match_words, parse_ids};
+use crate::db::{
+    Db, GROUPS_OF, Section, catch_up, group_rows, match_words, parse_ids, unused_group_id,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 use serde::Serialize;
 
@@ -181,6 +183,7 @@ impl Db {
             return Ok(0);
         }
         let tx = self.conn.transaction()?;
+        let (before, mut seen) = (group_rows(&tx)?, Vec::new());
         add_missing_posts(&tx)?;
         let unfiled: Vec<(i64, String, Option<String>)> = {
             let mut statement = tx.prepare(&format!(
@@ -203,13 +206,13 @@ impl Db {
                 "INSERT OR IGNORE INTO imported VALUES (?, ?)",
                 [*post, link],
             )?;
+            seen.push((*post, link));
             if let Some(folder) = folder {
                 let sql = "INSERT OR IGNORE INTO membership VALUES (?, ?, 'import')";
                 tx.execute(sql, [*post, folder])?;
             }
         }
-        // An older snapshot would drop what was just filed.
-        tx.execute("DELETE FROM undo", [])?;
+        catch_up(&tx, &before, &seen)?;
         tx.commit()?;
         Ok(unfiled.len())
     }
@@ -254,9 +257,11 @@ fn link(tx: &Transaction, key: &str, word: &str, parent: Option<i64>) -> Result<
     let folder: i64 = match there {
         Some(id) => id,
         None => {
-            let sql = "INSERT INTO groups (name, parent_id, section) VALUES (?, ?, 'runbooks')";
-            tx.execute(sql, params![name, parent])?;
-            tx.last_insert_rowid()
+            let id = unused_group_id(tx)?;
+            let sql =
+                "INSERT INTO groups (id, name, parent_id, section) VALUES (?, ?, ?, 'runbooks')";
+            tx.execute(sql, params![id, name, parent])?;
+            id
         }
     };
     tx.execute(
@@ -404,6 +409,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn undoing_after_new_runbooks_equals_filing_them_after_the_undo() {
+        let ready = |name: &str| {
+            let mut db = library(name);
+            db.file_runbooks().unwrap();
+            let (git, home) = (folder(&db, "Coding / Git"), folder(&db, "Home"));
+            db.rename_group(git, "Versions").unwrap();
+            db.delete_group(home).unwrap();
+            db
+        };
+        let new = |db: &mut Db| {
+            add(db, "Later1", "Rebase", "coding", &["git"], "");
+            add(db, "Later2", "Fix a tap", "home", &[], "");
+            add(db, "Later3", "Prune roses", "garden", &["roses"], "");
+            assert_eq!(db.file_runbooks().unwrap(), 3);
+        };
+        for steps in 1..=2 {
+            let mut late = ready(&format!("rb-undo-late-{steps}"));
+            new(&mut late);
+            let mut early = ready(&format!("rb-undo-early-{steps}"));
+            for _ in 0..steps {
+                late.undo().unwrap();
+                early.undo().unwrap();
+            }
+            new(&mut early);
+            assert_eq!(tree(&late), tree(&early), "{steps} steps");
+            assert!(tree(&late).contains(&("Garden / Roses".into(), 1)));
+        }
+    }
+
+    #[test]
     fn a_new_runbook_follows_a_renamed_and_moved_folder() {
         let mut db = library("rb-follow");
         db.file_runbooks().unwrap();
@@ -423,6 +458,68 @@ pub(crate) mod tests {
             titles(db.runbooks("", Some(None)).unwrap()),
             ["Undo a mistake"]
         );
+    }
+
+    #[test]
+    fn a_new_runbook_lands_in_the_tidied_folder() {
+        let mut db = library("rb-tidy");
+        db.file_runbooks().unwrap();
+        let ids =
+            ["Coding", "Coding / AI adoption", "Coding / Git", "Home"].map(|p| folder(&db, p));
+        let tree_of = [("work", "Work", ""), ("code", "Versions", "work")];
+        let homes: [(i64, &str, &[&str]); 4] = [
+            (ids[0], "work", &[]),
+            (ids[1], "work", &[]),
+            (ids[2], "code", &[]),
+            (ids[3], "work", &[]),
+        ];
+        db.start_plan(Section::Runbooks, "", None).unwrap();
+        let plan = crate::tidy::tests::plan(&tree_of, &homes);
+        db.save_plan(Section::Runbooks, "", &plan).unwrap();
+        db.plan_state(Section::Runbooks, crate::tidy::State::Ready, None)
+            .unwrap();
+        let posts_before = db.groups(Section::Posts).unwrap().len();
+        db.tidy(Section::Runbooks).unwrap();
+        let tidied = [("Work", 3), ("Work / Versions", 1)];
+        assert_eq!(tree(&db), tidied.map(|(p, n)| (p.to_string(), n)));
+        add(&db, "Later1", "Rebase", "coding", &["git"], "");
+        add(&db, "Later2", "Fix a tap", "home", &[], "");
+        add(
+            &db,
+            "Later3",
+            "Pick a model",
+            "coding",
+            &["ai-adoption"],
+            "",
+        );
+        assert_eq!(db.file_runbooks().unwrap(), 3);
+        let grown = [("Work", 6), ("Work / Versions", 2)];
+        assert_eq!(tree(&db), grown.map(|(p, n)| (p.to_string(), n)));
+        assert_eq!(db.groups(Section::Posts).unwrap().len(), posts_before);
+        // Undo brings the former folders back, with the new runbooks where they would have gone.
+        db.undo().unwrap();
+        let back = [
+            ("Coding", 4),
+            ("Coding / AI adoption", 2),
+            ("Coding / Git", 2),
+            ("Home", 2),
+        ];
+        assert_eq!(tree(&db), back.map(|(p, n)| (p.to_string(), n)));
+    }
+
+    #[test]
+    fn a_plan_for_runbooks_is_made_from_their_titles_and_topics() {
+        let mut db = library("rb-subjects");
+        db.file_runbooks().unwrap();
+        let id = db
+            .runbooks("", Some(Some(folder(&db, "Coding / Git"))))
+            .unwrap()[0]
+            .id;
+        let own = &db.subjects(Section::Runbooks).unwrap()[&id];
+        assert_eq!(own.caption, "Undo a mistake\nIn short");
+        assert_eq!(own.hashtags, "git tools");
+        let post = &db.subjects(Section::Posts).unwrap()[&id];
+        assert_eq!(post.caption, db.post(id).unwrap().caption);
     }
 
     #[test]

@@ -1,7 +1,8 @@
-use crate::ai::{Job, PRESETS, Worker};
+use crate::ai::{Job, PRESETS, Run, Worker};
 use crate::db::{Db, Filter, Section};
 use crate::making::Unmade;
 use crate::runbooks::FULLER;
+use crate::tidy::Choices;
 use crate::{Result, config::Config};
 use serde::Deserialize;
 use serde_json::json;
@@ -13,6 +14,7 @@ const RUNBOOKS: &str = include_str!("../web/runbooks.js");
 const MAKING: &str = include_str!("../web/making.js");
 const UPDATING: &str = include_str!("../web/updating.js");
 const PLAYER: &str = include_str!("../web/player.js");
+const TIDY: &str = include_str!("../web/tidy.js");
 const STYLE: &str = include_str!("../web/app.css");
 const ICONS: &str = include_str!("../web/icons.js");
 const FAVICON: &[u8] = include_bytes!("../web/favicon.png");
@@ -57,6 +59,12 @@ enum GroupAction {
     Move {
         id: i64,
         into: Option<i64>,
+    },
+    /// Right above the folder `before`, or last.
+    Order {
+        id: i64,
+        into: Option<i64>,
+        before: Option<i64>,
     },
     Combine {
         id: i64,
@@ -112,8 +120,49 @@ struct Organise {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 enum Review {
-    Apply { ids: Vec<i64> },
-    Dismiss { ids: Vec<i64> },
+    Apply {
+        ids: Vec<i64>,
+    },
+    Dismiss {
+        ids: Vec<i64>,
+    },
+    /// Brings back dismissed suggestions.
+    Restore {
+        suggestions: Vec<Suggestion>,
+    },
+}
+
+#[derive(Deserialize)]
+struct Suggestion {
+    post: i64,
+    from: Option<i64>,
+    into: String,
+}
+
+#[derive(Deserialize)]
+struct Tidy {
+    #[serde(default)]
+    section: Section,
+    #[serde(flatten)]
+    action: TidyAction,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+enum TidyAction {
+    /// With `within` the plan is about what is in that folder.
+    Start {
+        note: String,
+        #[serde(default)]
+        within: Option<i64>,
+    },
+    Continue,
+    Choose {
+        choices: Choices,
+    },
+    Discard,
+    Restore,
+    Apply,
 }
 
 pub fn serve(config: Config) -> Result<()> {
@@ -245,6 +294,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("GET", "/making.js") => Ok(reply(200, "text/javascript; charset=utf-8", MAKING)),
         ("GET", "/updating.js") => Ok(reply(200, "text/javascript; charset=utf-8", UPDATING)),
         ("GET", "/player.js") => Ok(reply(200, "text/javascript; charset=utf-8", PLAYER)),
+        ("GET", "/tidy.js") => Ok(reply(200, "text/javascript; charset=utf-8", TIDY)),
         ("GET", "/app.css") => Ok(reply(200, "text/css; charset=utf-8", STYLE)),
         ("GET", "/icons.js") => Ok(reply(200, "text/javascript; charset=utf-8", ICONS)),
         ("GET", "/favicon.png") => Ok(reply(200, "image/png", FAVICON)),
@@ -289,7 +339,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 |r| r.get(0),
             )?;
             ok(
-                json!({"total": total, "unsorted": unsorted, "groups": db.groups(Section::Posts)?, "undo": db.undo_label()?}),
+                json!({"total": total, "unsorted": unsorted, "groups": db.groups(Section::Posts)?, "undo": db.undo_label()?, "new": db.new_posts()?}),
             )
         }
         ("GET", path) if path.starts_with("/api/post/") => {
@@ -319,9 +369,19 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         }
         ("GET", "/api/ai") => {
             let presets: Vec<&str> = PRESETS.iter().map(|(name, _)| *name).collect();
+            // Only what the sidebar says about each plan; the review asks for the rest.
+            let plan = |section| -> Result<serde_json::Value> {
+                let stored = db.tidy_plan(section)?;
+                Ok(stored.map_or(
+                    json!(null),
+                    |s| json!({"state": s.state, "reason": s.reason, "within": s.within}),
+                ))
+            };
+            let plans =
+                json!({"posts": plan(Section::Posts)?, "runbooks": plan(Section::Runbooks)?});
             ok(
                 json!({"status": worker.status(), "making": worker.maker.status(),
-                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "proposals": db.proposals()?,
+                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "proposals": db.proposals()?, "plans": plans,
                        "presets": presets}),
             )
         }
@@ -349,6 +409,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 }
                 GroupAction::Icon { id, icon } => db.set_icon(id, icon.as_deref())?,
                 GroupAction::Move { id, into } => db.move_group(id, into)?,
+                GroupAction::Order { id, into, before } => db.order_group(id, into, before)?,
                 GroupAction::Rename { id, name } => db.rename_group(id, &name)?,
                 GroupAction::Merge { id, into } => db.merge_groups(id, into)?,
                 GroupAction::Delete { id } => db.delete_group(id)?,
@@ -422,6 +483,42 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             worker.add(Job::Organise { posts, note })?;
             ok(json!({}))
         }
+        ("GET", "/api/tidy") => {
+            let section: Section = match value("section").as_str() {
+                "runbooks" => Section::Runbooks,
+                _ => Section::Posts,
+            };
+            ok(match value("part").as_str() {
+                "size" => {
+                    let within = value("within").parse().ok();
+                    serde_json::to_value(db.tidy_size(section, within)?)?
+                }
+                _ => serde_json::to_value(db.tidy_view(section)?)?,
+            })
+        }
+        ("POST", "/api/tidy") => {
+            let Tidy { section, action } = serde_json::from_str(request.body)?;
+            match action {
+                TidyAction::Start { note, within } => {
+                    // Before the waiting plan is replaced.
+                    db.tidy_size(section, within)?;
+                    let run = Run::New { note, within };
+                    worker.add(Job::Tidy { section, run })?
+                }
+                TidyAction::Continue => {
+                    let run = Run::Continue;
+                    worker.add(Job::Tidy { section, run })?
+                }
+                TidyAction::Choose { choices } => {
+                    db.choose(section, &choices)?;
+                    return ok(serde_json::to_value(db.tidy_view(section)?)?);
+                }
+                TidyAction::Discard => db.discard_plan(section)?,
+                TidyAction::Restore => db.restore_plan(section)?,
+                TidyAction::Apply => db.tidy(section)?,
+            }
+            ok(json!({}))
+        }
         ("POST", "/api/stop") => {
             worker.stop();
             ok(json!({}))
@@ -430,6 +527,12 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             Review::Apply { ids } => ok(json!({"changed": db.apply(&ids)?})),
             Review::Dismiss { ids } => {
                 db.dismiss(&ids)?;
+                ok(json!({}))
+            }
+            Review::Restore { suggestions } => {
+                for s in suggestions {
+                    db.suggest(s.post, s.from, &s.into)?;
+                }
                 ok(json!({}))
             }
         },
@@ -610,6 +713,109 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_is_reviewed_chosen_from_and_applied() {
+        let dir = test_dir("server-tidy");
+        sample::write(&dir.join("export")).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        import::run(&mut db, &dir.join("export")).unwrap();
+        let worker = worker(&dir);
+        let ids: Vec<i64> = db
+            .groups(Section::Posts)
+            .unwrap()
+            .iter()
+            .map(|g| g.id)
+            .collect();
+        let homes: Vec<(i64, &str, &[&str])> =
+            ids.iter().map(|id| (*id, "life", &[][..])).collect();
+        let plan = crate::tidy::tests::plan(&[("life", "Life", "")], &homes);
+        db.save_plan(Section::Posts, "", &plan).unwrap();
+        db.plan_state(Section::Posts, crate::tidy::State::Ready, None)
+            .unwrap();
+        let mut send = |method: &str, url: &str, body: &str| {
+            let own = Some("http://127.0.0.1:8737");
+            let got = handle(&mut db, &worker, 8737, &request(method, url, own, body));
+            let body: serde_json::Value = serde_json::from_slice(&got.body).unwrap();
+            (got.status, body)
+        };
+        let state = json!({"state": "ready", "reason": null, "within": null});
+        assert_eq!(
+            send("GET", "/api/ai", "").1["plans"],
+            json!({"posts": state, "runbooks": null})
+        );
+        assert_eq!(send("GET", "/api/tidy?part=size", "").1["folders"], 3);
+        let view = send("GET", "/api/tidy", "").1;
+        assert_eq!(
+            (
+                view["before"].as_array().unwrap().len(),
+                view["after"].as_array().unwrap().len()
+            ),
+            (3, 1)
+        );
+        assert_eq!(view["after"][0]["name"], "Life");
+        let choices = json!({"action": "choose", "choices": {"folders": [ids[0]], "names": {"life": "Living"}}});
+        let chosen = send("POST", "/api/tidy", &choices.to_string());
+        assert_eq!(
+            (chosen.0, chosen.1["after"].as_array().unwrap().len()),
+            (200, 2)
+        );
+        assert_eq!(
+            send("GET", "/api/tidy", "").1["choices"]["folders"],
+            json!([ids[0]])
+        );
+        for (action, status) in [
+            ("discard", 200),
+            ("apply", 400),
+            ("restore", 200),
+            ("apply", 200),
+            ("apply", 400),
+        ] {
+            let body = json!({"action": action}).to_string();
+            assert_eq!(send("POST", "/api/tidy", &body).0, status, "{action}");
+        }
+        let groups = send("GET", "/api/groups", "").1;
+        assert_eq!(
+            (&groups["undo"], &groups["new"]),
+            (&json!("Tidied the folders of posts"), &json!([]))
+        );
+        assert_eq!(send("GET", "/api/tidy?section=runbooks", "").0, 400);
+    }
+
+    #[test]
+    fn dismissed_suggestions_can_come_back() {
+        let dir = test_dir("server-restore");
+        sample::write(&dir.join("export")).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        import::run(&mut db, &dir.join("export")).unwrap();
+        let worker = worker(&dir);
+        db.suggest(12, None, "Food").unwrap();
+        let mut send = |method: &str, url: &str, body: &str| -> serde_json::Value {
+            let own = Some("http://127.0.0.1:8737");
+            let got = handle(&mut db, &worker, 8737, &request(method, url, own, body));
+            assert_eq!(got.status, 200);
+            serde_json::from_slice(&got.body).unwrap()
+        };
+        let before = send("GET", "/api/ai", "")["proposals"].clone();
+        let one = &before[0];
+        assert_eq!((&one["from"], &one["into"]), (&json!(null), &json!("Food")));
+        send(
+            "POST",
+            "/api/proposals",
+            &json!({"action": "dismiss", "ids": [one["id"]]}).to_string(),
+        );
+        assert_eq!(send("GET", "/api/ai", "")["proposals"], json!([]));
+        let suggestions = json!([{"post": one["post"], "from": one["from"], "into": one["into"]}]);
+        send(
+            "POST",
+            "/api/proposals",
+            &json!({"action": "restore", "suggestions": suggestions}).to_string(),
+        );
+        assert_eq!(
+            send("GET", "/api/ai", "")["proposals"][0]["change"],
+            one["change"]
+        );
+    }
+
+    #[test]
     fn serves_runbooks_apart_from_posts() {
         let dir = test_dir("server-runbooks");
         sample::write(&dir.join("export")).unwrap();
@@ -730,7 +936,8 @@ mod tests {
             stream.set_read_timeout(Some(limit)).unwrap();
             write!(stream, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
         }
-        for stream in &mut streams {
+        // Like a browser, each one closes when it has its answer. That lets the next one in.
+        for mut stream in streams {
             let mut head = [0; 600];
             stream.read_exact(&mut head).unwrap();
             let head = String::from_utf8_lossy(&head).to_lowercase();

@@ -3,9 +3,11 @@ pub mod config;
 pub mod db;
 pub mod import;
 pub mod making;
+pub mod planning;
 pub mod runbooks;
 pub mod sample;
 pub mod server;
+pub mod tidy;
 pub mod updating;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

@@ -102,8 +102,8 @@ New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step 
 
 What it does, its keys and its settings: [app/README.md](app/README.md).
 
-**Filing.** Drag posts into folders, or press **Organise with AI** for suggestions. Nothing moves until you apply them, and every
-folder change can be undone.
+**Filing.** Drag posts into folders, or press **Tidy folders** and let Claude plan a clearer folder tree. You review it first, nothing moves
+until you apply it, and every folder change can be undone.
 
 **What Instagram's own export gives the app.** Your saved posts, with your collections as folders. It has no pictures, so posts
 show without them.

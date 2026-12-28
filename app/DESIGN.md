@@ -42,6 +42,8 @@ Counts, dates and durations use tabular figures.
 * **Selection:** 2px ink ring, 2px off the picture. Checks show on hover, on focus and while anything is selected.
 * **Badges:** duration or type at the bottom right, 10px in; the post shown in the panel says "Open".
 * **Sidebar rows:** 32px high, 2px apart, 16px deeper per level. A 14px arrow, a 16px icon chosen from the name until you pick one, count on the right. On hover or focus "..." takes the place of the count.
+  "All posts", "Unsorted" and "New folder" start where top-level folders do, right of the arrows. While dragging, the upper and lower quarter
+  of a row are the places above and below it, shown by a 2px line; the middle is the folder itself, shown by a dashed outline.
 * **Dragging folders:** dashed 2px ink outline on the target and an ink label under it that says what the drop does; red when it is refused.
 * **Rename:** a field in place of the name, all of it selected. Enter or a click elsewhere saves, Esc cancels.
 * **Folder menu and icon picker:** white box, 8px corners, soft shadow, next to the row. Icons are 24px buttons, six in a row.
@@ -57,6 +59,12 @@ Counts, dates and durations use tabular figures.
 * **Update row:** pinned at the foot of the Posts sidebar over a hairline, 32px like a folder row, with the time of the last update
   where folders have their count. While it runs: a 14px ring, the step, the number of new posts and Stop. An error stays above the
   row, in the error colour, with the way out below it.
+* **Notes at the foot of the sidebar:** what AI is doing, has ready or could not finish, each over a hairline with its buttons below. The
+  text wraps, because it can be the reason of a failure. Undo is a 32px row above Update and names the last change.
+* **Review of new folders:** a full view of at most 1180px with two trees, now (2 parts) and after (3 parts), that scroll by themselves
+  between the heading and the buttons. Rows are 32px, 20px deeper per level: arrow, check, icon, name, then in grey words where it came
+  from, and the count. The row in focus has a 2px outline and marks its counterpart in the other tree with the stronger fill. Each tree
+  is one tab stop. The only solid ink action says what it does, "Apply: 52 folders become 39". Below 1240px only the new tree is shown.
 * **Runbook text:** numbered tabs, underlined in the panel and soft 32px pills in the full view. The first action sits in a soft box, small grey capitals name the other parts, and code sits on soft fill with its Copy button.
 * **Full view:** one column of at most 760px, a 24px bold title, and a bar on top that stays in view: back on the left, one solid ink action and soft ones on the right. Transcript, text on screen and caption are closed 44px soft rows. The post is in the 360px panel beside it.
 * **Dialogs:** 512px (384px for one field) over a 35% black backdrop; one primary action, bottom right.
@@ -87,5 +95,5 @@ at the end of `web/app.css`, so a rule for plain never needs to know about it:
 * The picture of an open video or carousel carries one dark 36px button in its middle. It puts Instagram's own player in place of the
   picture, 12px wider on each side because the player needs 326px. The player keeps Instagram's look, also in dark mode.
 * "Not made yet" is pinned under the folders behind a hairline, because a long folder tree would push it out of sight.
-* The bar's labels do not wrap, and the sidebar says "AI suggestions" so that the text is not cut off.
+* The bar's labels do not wrap.
 * The list and the suggestion dialog come from the earlier indigo mockups, restyled to match this one.

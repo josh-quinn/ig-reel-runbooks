@@ -11,7 +11,9 @@ const state = {
   here: new Set(), closed: new Set(JSON.parse(localStorage.getItem("closed") || "[]")), renaming: null,
   detail: null, draft: "", shown: null,
   reading: false, from: "runbooks", beside: true, scroll: 0, tab: 0, version: null, expanded: new Set(),
-  ai: { status: { prompts: [], organising: null, errors: {} }, making: { queue: [], step: "", made: [], failed: {}, ended: null }, updating: {}, proposals: [], presets: [] },
+  ai: { status: { prompts: [], organising: null, errors: {} }, making: { queue: [], step: "", made: [], failed: {}, ended: null }, updating: {}, proposals: [], plans: {}, presets: [] },
+  // The review of a plan: its answer, the open rows, the row with the focus in each tree, and the one being renamed.
+  review: false, plan: null, unfolded: new Set(), twig: {}, naming: null, seen: null,
 };
 
 const SORTS = {
@@ -111,8 +113,14 @@ async function api(path, body) {
   return data;
 }
 
+// Heard by screen readers, not seen.
+function announce(text) {
+  $("#heard").textContent = text;
+}
+
+// `undo` is true, or the name of another way back and what it runs.
 function say(text, undo) {
-  $("#message").replaceChildren(h("span", {}, text), ...(undo ? [h("button", { onclick: undoLast }, icon("undo"), "Undo")] : []));
+  $("#message").replaceChildren(h("span", {}, text), ...(undo ? [h("button", { onclick: undo.run ?? undoLast }, icon("undo"), undo.name ?? "Undo")] : []));
   clearTimeout(say.timer);
   say.timer = setTimeout(() => $("#message").replaceChildren(), undo ? 10000 : 7000);
 }
@@ -162,6 +170,7 @@ async function load() {
   const visible = new Set(state.posts.map((p) => p.id));
   state.selected = new Set([...state.selected].filter((id) => visible.has(id)));
   render();
+  if (state.review) refreshReview();
   await loadPanel();
 }
 
@@ -178,7 +187,7 @@ function openSection(name, then = {}) {
     $("main").scrollTop = 0;
   }
   if (then.open) reset(then.open);
-  Object.assign(state, then, { reading: false });
+  Object.assign(state, then, { reading: false, review: false });
   $("#search").value = state.text;
   return load();
 }
@@ -377,9 +386,9 @@ function chooseGroup(label, symbol, except, pick) {
 }
 
 function openGroup(key) {
-  if (state.group === key && !state.reading) return;
+  if (state.group === key && !state.reading && !state.review) return;
   state.group = key;
-  state.reading = false;
+  state.reading = state.review = false;
   $("main").scrollTop = 0;
   load();
 }
@@ -405,6 +414,20 @@ const folderChange = (body, text) => change("/api/groups", body, text && (() => 
 function moveFolder(group, into) {
   if (into) setClosed(into, false);
   return folderChange({ action: "move", id: group.id, into });
+}
+
+// Right above the folder `before`, or last.
+function orderFolder(group, into, before = null) {
+  if (into) setClosed(into, false);
+  return folderChange({ action: "order", id: group.id, into, before });
+}
+
+// Among the folders beside it, one place up or down. Nothing at the end of the list.
+function step(group, by) {
+  const beside = childrenOf(group.parent);
+  const at = beside.findIndex((g) => g.id === group.id) + by;
+  if (at < 0 || at >= beside.length) return null;
+  return () => orderFolder(group, group.parent, beside[by < 0 ? at : at + 1]?.id);
 }
 
 // The new folder's name is ready to edit, because "Code and Music" is only a first guess.
@@ -473,13 +496,18 @@ function drawNav() {
 function drawTree() {
   const title = h("h2", { className: "label" }, "Folders");
   dropZone(title, () => dragged?.parent && { text: "Move to the top level", run: () => moveFolder(dragged, null) });
+  // Below the last folder, which can be open.
+  const add = h("button", { className: "new", onclick: () => newGroup() }, icon("add"), "New folder");
+  dropZone(add, () => dragged && childrenOf(null).at(-1).id !== dragged.id && { where: "above", text: "Move here, last at the top level", run: () => orderFolder(dragged, null) });
   drawing = true;
   draw($("#groups"), title,
     navButton("", `All ${noun()}s`, runbooks() ? "menu_book" : "inbox", state.totals.total ?? 0),
     navButton("unsorted", "Unsorted", "folder_open", state.totals.unsorted ?? 0),
     h("ul", {}, ...childrenOf(null).map(folderItem)),
-    h("button", { className: "new", onclick: () => newGroup() }, icon("add"), "New folder"));
+    add);
   draw($("#unmade"), ...(runbooks() ? unmadeNav() : []));
+  const last = state.totals.undo;
+  draw($("#undo"), last && h("button", { title: `Undo: ${last} (Cmd+Z)`, "data-key": "undo", onclick: undoLast }, icon("undo"), h("span", {}, `Undo: ${last}`)));
   drawUpdating();
   drawing = false;
 }
@@ -534,12 +562,15 @@ function popover(anchor, className, label, ...children) {
 const rowOf = (id) => document.querySelector(`.folder[data-id="${id}"]`);
 
 function folderMenu(group, anchor) {
-  const item = (symbol, text, run, className = "") => h("button", { className, onclick: () => { box.hidePopover(); run(); } }, icon(symbol), text);
+  const item = (symbol, text, run, className = "") => h("button", { className, disabled: !run, onclick: () => { box.hidePopover(); run(); } }, icon(symbol), text);
   const list = (control) => { control.querySelector("select").addEventListener("change", () => box.hidePopover()); return control; };
   const box = popover(anchor, "menu", `Actions for ${group.name}`,
     item("edit", "Rename", () => rename(group.id)),
     item("palette", "Change icon", () => pickIcon(group)),
     item("create_new_folder", "New folder inside", () => newGroup(group.id)),
+    item("auto_awesome", "Organize folder", state.ai.status.tidying ? null : () => organizeFolder(group)),
+    item("arrow_upward", "Move up", step(group, -1)),
+    item("arrow_downward", "Move down", step(group, 1)),
     list(moveInto(group)),
     list(choose("Combine with", "folder", others([...inside(group.id)]), (onto) => combine(group, state.groups.find((g) => g.id === Number(onto))))),
     list(mergeInto(group)),
@@ -564,44 +595,66 @@ function pickIcon(group) {
 
 let dragged = null;
 
-// What a drop here would do. The target says it before the drop.
-function dropRule(target) {
-  if (dragged.id === target.id) return null;
-  if (inside(dragged.id).has(target.id)) return { text: "A folder cannot go inside itself" };
-  if (dragged.parent === target.id) return { text: `Already in ${target.name}` };
+// What a drop here would do. The target says it before the drop. The upper and lower quarter of a row are the places
+// above and below it, the rest is the folder itself.
+function dropRule(target, e) {
   const [from, onto] = [dragged, target];
-  if (childrenOf(target.id).length || !target.count) return { text: "Move inside", run: () => moveFolder(from, onto.id) };
+  if (from.id === onto.id) return null;
+  const within = inside(from.id).has(onto.id) && { text: "A folder cannot go inside itself" };
+  const box = e.currentTarget.getBoundingClientRect();
+  const height = (e.clientY - box.top) / box.height;
+  if (height < 0.25 || height > 0.75) {
+    const others = (id) => childrenOf(id).filter((g) => g.id !== from.id);
+    const open = height > 0.75 && !state.closed.has(onto.id) && others(onto.id);
+    const beside = others(onto.parent);
+    // Below an open folder is the first place inside it.
+    const [into, before] = height < 0.25 ? [onto.parent, onto.id]
+      : open?.length ? [onto.id, open[0].id] : [onto.parent, beside[beside.findIndex((g) => g.id === onto.id) + 1]?.id ?? null];
+    const now = childrenOf(from.parent);
+    const next = now[now.findIndex((g) => g.id === from.id) + 1]?.id ?? null;
+    if (from.parent === into && next === before) return null; // where it is already
+    const where = height < 0.25 ? "above" : "below";
+    return within || { where, text: into === from.parent ? "Move here" : into ? `Move here, inside ${groupName(into)}` : "Move here, to the top level", run: () => orderFolder(from, into, before) };
+  }
+  if (within) return within;
+  if (from.parent === onto.id) return { text: `Already in ${onto.name}` };
+  if (childrenOf(onto.id).length || !onto.count) return { text: "Move inside", run: () => moveFolder(from, onto.id) };
   return { text: "Combine into a new folder", run: () => combine(from, onto) };
 }
 
 // `rule` gives nothing for a drag that this element does not take, and no `run` for a drop that it refuses.
 function dropZone(element, rule) {
+  let shown = null;
   const clear = () => {
     clearTimeout(element.timer);
-    element.classList.remove("drop", "refuse");
+    element.classList.remove("drop", "refuse", "above", "below");
     element.querySelector(".hint")?.remove();
+    shown = null;
   };
   const over = (e) => {
-    const drop = rule();
-    if (!drop) return;
+    const drop = rule(e);
+    if (!drop) return clear();
     e.preventDefault();
-    if (element.classList.contains("drop")) return;
-    element.classList.add("drop");
+    const now = `${drop.where} ${drop.text}`;
+    if (shown === now) return;
+    clear();
+    shown = now;
+    element.classList.add(drop.run && drop.where ? drop.where : "drop");
     element.classList.toggle("refuse", !drop.run);
     element.append(h("span", { className: "hint" }, drop.text));
     // Resting on a closed folder opens it.
     const id = Number(element.dataset.id);
-    if (state.closed.has(id)) element.timer = setTimeout(() => setClosed(id, false), 700);
+    if (!drop.where && state.closed.has(id)) element.timer = setTimeout(() => setClosed(id, false), 700);
   };
   // Both, or a drop right after entering is lost.
   element.addEventListener("dragenter", over);
   element.addEventListener("dragover", over);
   element.addEventListener("dragleave", (e) => { if (!element.contains(e.relatedTarget)) clear(); });
   element.addEventListener("drop", (e) => {
-    const drop = rule(e.dataTransfer);
+    const drop = rule(e);
+    clear();
     if (!drop) return;
     e.preventDefault();
-    clear();
     drop.run ? drop.run(e.dataTransfer) : say(`${drop.text}.`);
   });
 }
@@ -618,7 +671,7 @@ function folderDrag(row, group) {
     row.classList.remove("dragging");
   });
   // A runbook moves. A post is added, because collections share posts.
-  dropZone(row, () => (dragged ? dropRule(group) : { text: runbooks() ? "Move to this folder" : "Add to this folder", run: (data) => {
+  dropZone(row, (e) => (dragged ? dropRule(group, e) : { text: runbooks() ? "Move to this folder" : "Add to this folder", run: (data) => {
     const posts = data.getData("text/plain");
     if (/^\[[\d,]+\]$/.test(posts)) place(JSON.parse(posts), group.id, runbooks());
   } }));
@@ -666,15 +719,18 @@ function render() {
   $("#sort select").ariaLabel = `Sort. Now ${names[sortNow()]}`;
   $("#search").placeholder = `Search ${((unmade() ? state.totals.unmade?.[state.group] : state.totals.total) ?? 0).toLocaleString()} ${unmade() ? "video" : noun()}s...`;
   $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps and creators" : "Search captions, creators and hashtags";
-  $("#kinds").hidden = $("#organise").hidden = $("#suggestions").hidden = runbooks();
-  $("#filters").hidden = !showsRunbooks() || state.reading;
-  $("#make").hidden = !runbooks() || state.reading;
-  $("#sort").hidden = $("#view").hidden = state.reading;
+  const full = state.reading || state.review;
+  $("#kinds").hidden = runbooks() || state.review;
+  drawSuggestions();
+  $("#filters").hidden = !showsRunbooks() || full;
+  $("#make").hidden = !runbooks() || full;
+  $("#sort").hidden = $("#view").hidden = full;
   if (showsRunbooks()) drawFilters();
   for (const b of document.querySelectorAll("[data-section]")) b.ariaPressed = String(b.dataset.section === state.section);
   for (const b of document.querySelectorAll("[data-view]")) b.ariaPressed = String(b.dataset.view === state.view);
   for (const b of document.querySelectorAll("[data-kind]")) b.ariaPressed = String(b.dataset.kind === state.kind);
-  if (!state.reading) drawList(); // the full view is drawn with its panel
+  if (state.review) drawReview();
+  else if (!state.reading) drawList(); // the full view is drawn with its panel
   mark();
 }
 
@@ -886,7 +942,9 @@ function markdown(text, rich = false) {
 
 /* AI */
 
-const busy = () => state.ai.status.organising || state.ai.status.prompts.length > 0;
+// A plan that was just stopped is still being put away.
+const busy = () => state.ai.status.organising || state.ai.status.tidying || state.ai.status.prompts.length > 0
+  || Object.values(state.ai.plans).some((plan) => plan?.state === "planning");
 
 async function loadAi() {
   clearTimeout(loadAi.timer);
@@ -910,29 +968,16 @@ async function loadAi() {
       : label === "Fuller runbook" ? "The fuller version is saved beside the original runbook." : "AI prompts finished. Answers are saved with each post.");
   }
   if (before.status.organising && !status.organising) {
-    say(status.organise_message ?? `AI suggests ${plural(proposals.length, "change")}. Nothing moves until you apply them.`);
-    if (proposals.length && !status.organise_message && !$("dialog").open) review();
+    say(status.organise_message ?? `Claude suggests a folder for ${plural(proposals.length, "post")}. Nothing has moved yet.`);
+    await load(); // some new posts are no longer new
   }
+  followTidying(before, state.ai);
   await followMaking(before.making, state.ai.making);
   await followUpdating(before.updating, state.ai.updating);
   if (busy() || state.ai.making.queue.length || state.ai.updating.running) {
     clearTimeout(loadAi.timer);
     loadAi.timer = setTimeout(loadAi, 1200);
   }
-}
-
-function drawSuggestions() {
-  const { status, proposals } = state.ai;
-  const progress = status.organising;
-  const waiting = status.prompts.length;
-  draw($("#organise"), icon("auto_awesome"), progress ? "Organising..." : "Organise with AI");
-  $("#organise").disabled = Boolean(progress);
-  draw($("#suggestions"),
-    busy() ? h("div", {}, icon("auto_awesome"),
-      h("span", {}, progress ? `Step ${progress.done + 1} of ${progress.total || "..."}` : `${plural(waiting, "prompt")} left`),
-      h("button", { className: "soft", onclick: stop }, "Stop"))
-    : proposals.length > 0 && h("div", {}, icon("auto_awesome"),
-      h("span", {}, `AI suggestions (${proposals.length})`), h("button", { className: "soft", onclick: review }, "Review")));
 }
 
 async function ask(posts, preset, text) {
@@ -966,7 +1011,7 @@ function modal(className, build) {
   // Braces matter: a handler that returns false cancels the click.
   dialog.onclick = (e) => { if (e.target === dialog) close(); };
   dialog.showModal();
-  dialog.querySelector("input[type=text], .presets button, .primary")?.focus();
+  (dialog.querySelector("[data-first]") ?? dialog.querySelector("input[type=text], .presets button, .primary"))?.focus();
   return new Promise((resolve) => { dialog.onclose = () => { dialog.replaceChildren(); resolve(answer); }; });
 }
 
@@ -1003,82 +1048,6 @@ async function promptMany(posts) {
   if (answer) ask(posts, ...answer);
 }
 
-async function organise() {
-  const shown = state.posts.map((p) => p.id);
-  const scopes = [
-    state.selected.size && ["Selected posts", [...state.selected]],
-    (state.group || state.text || state.kind) && state.group !== "unsorted" && ["Posts shown now", shown],
-  ].filter(Boolean);
-  try {
-    const [unsorted, all] = await Promise.all([api("/api/posts?group=unsorted"), api("/api/posts")]);
-    scopes.push(["Unsorted posts", unsorted.map((p) => p.id)], ["All posts", all.map((p) => p.id)]);
-  } catch (error) {
-    return fail(error);
-  }
-  const first = Math.max(0, scopes.findIndex(([, ids]) => ids.length));
-  const answer = await modal("", (close) => {
-    const note = h("textarea", { rows: 2, placeholder: "Anything Claude should know? For example: keep surfing and sailing apart.", ariaLabel: "Note for Claude (optional)" });
-    const cost = h("p", { className: "comment", role: "status" });
-    let ids = [];
-    const pick = (chosen) => {
-      ids = chosen;
-      cost.textContent = `Up to ${plural(Math.ceil(ids.length / 40) + 1, "request")} to Claude, using your own Claude account. Posts you placed by hand are skipped.`;
-    };
-    pick(scopes[first][1]);
-    return [dialogHead("Organise with AI", "Claude suggests groups, new groups and merges. Nothing moves until you apply it.", close, "auto_awesome"),
-      h("form", { onsubmit: (e) => { e.preventDefault(); close({ posts: ids, note: note.value }); } },
-        h("div", { className: "dialog-body", role: "radiogroup", ariaLabel: "Which posts" },
-          ...scopes.map(([name, posts], i) => h("label", { className: "option" },
-            h("input", { type: "radio", name: "scope", checked: i === first, disabled: !posts.length, onchange: () => pick(posts) }), name,
-            h("span", {}, posts.length.toLocaleString()))),
-          note, cost),
-        dialogFoot(h("button", { type: "button", className: "soft", onclick: () => close() }, "Cancel"), h("button", { className: "primary" }, "Suggest changes")))];
-  });
-  if (!answer?.posts.length) return;
-  await api("/api/organise", answer).catch(fail);
-  loadAi();
-}
-
-async function review() {
-  const answer = await modal("", (close) => {
-    const rows = state.ai.proposals.map((proposal) => {
-      const box = h("input", { type: "checkbox", className: "check", checked: true, id: `proposal-${proposal.id}`, onchange: count });
-      const element = h("div", { className: "proposal" }, box,
-        h("label", { htmlFor: box.id },
-          h("p", {}, h("strong", {}, proposal.post ? by(proposal) : "Whole folder"), proposal.post ? ` "${titleOf(proposal)}"` : " and its posts"),
-          h("span", { className: "change" }, proposal.change)),
-        h("button", { className: "icon", ariaLabel: `Dismiss: ${proposal.change}`, title: "Dismiss", onclick: () => dismiss([proposal.id]) }, icon("close")));
-      return { id: proposal.id, box, element };
-    });
-    const all = h("input", { type: "checkbox", className: "check", onchange: () => { for (const r of rows) r.box.checked = all.checked; count(); } });
-    const apply = h("button", { className: "primary", onclick: () => close(ticked()) });
-    const title = dialogHead("", "Untick what you do not want, then apply. You can undo it afterwards.", close, "auto_awesome");
-    const ticked = () => rows.filter((r) => r.box.checked).map((r) => r.id);
-    function count() {
-      const n = ticked().length;
-      title.querySelector("h2").textContent = `AI suggested changes (${rows.length})`;
-      apply.textContent = `Apply selected (${n})`;
-      apply.disabled = n === 0;
-      all.checked = n === rows.length;
-      all.indeterminate = n > 0 && n < rows.length;
-    }
-    async function dismiss(ids) {
-      await api("/api/proposals", { action: "dismiss", ids }).catch(fail);
-      for (const id of ids) rows.splice(rows.findIndex((r) => r.id === id), 1)[0].element.remove();
-      loadAi();
-      rows.length ? count() : close();
-    }
-    count();
-    return [title, h("div", { className: "dialog-body" }, ...rows.map((r) => r.element)),
-      dialogFoot(h("label", {}, all, "Select all"), h("button", { className: "soft", onclick: () => dismiss(rows.map((r) => r.id)) }, "Dismiss all"), apply)];
-  });
-  if (!answer) return;
-  await change("/api/proposals", { action: "apply", ids: answer }, ({ changed }) => changed === answer.length
-    ? `Applied ${plural(changed, "suggestion")}.`
-    : `Applied ${changed} of ${answer.length}. The others touched posts you placed by hand.`);
-  loadAi();
-}
-
 /* Start */
 
 const LOOKS = { theme: ["light", "dark"], look: ["bordered", "plain"] };
@@ -1103,7 +1072,7 @@ dress();
 history.replaceState(null, "");
 for (const element of document.querySelectorAll("[data-icon]")) element.prepend(icon(element.dataset.icon));
 $("#theme").addEventListener("click", appearance);
-$("#organise").addEventListener("click", organise);
+$("#organise").addEventListener("click", () => organise());
 $("#make").addEventListener("click", () => makeRunbooks());
 $("#groups").addEventListener("dblclick", (e) => {
   const group = state.groups.find((g) => String(g.id) === e.target.closest(".folder")?.dataset.id);
@@ -1130,7 +1099,7 @@ $("nav").addEventListener("keydown", (e) => {
 $("#search").addEventListener("input", (e) => {
   if (!state.text.trim()) state.best = true;
   state.text = e.target.value;
-  state.reading = false;
+  state.reading = state.review = false;
   clearTimeout(load.timer);
   load.timer = setTimeout(load, 150);
 });
@@ -1154,13 +1123,15 @@ $(".skip").addEventListener("click", (e) => { e.preventDefault(); $("main").focu
 // Only the full view adds steps to the browser's history.
 addEventListener("popstate", (e) => {
   if (state.reading) stopReading();
+  else if (state.review) closeReview();
+  else if (e.state?.review === state.section) openReview(false);
   else if (e.state?.reading && runbooks()) read(e.state.reading, e.state.from);
 });
 document.addEventListener("keydown", (e) => {
   // Esc closes the box or dialog in front, not what is behind it.
   if ($("dialog").open || $(".popover")) return;
   const typing = e.target.matches("input:not([type=checkbox]), textarea");
-  if (e.key === "Escape" && !typing) state.reading ? history.back() : state.open ? closePanel() : clearSelection();
+  if (e.key === "Escape" && !typing) state.reading || state.review ? history.back() : state.open ? closePanel() : clearSelection();
   if (typing) return;
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
   if (e.key === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) { e.preventDefault(); undoLast(); }
