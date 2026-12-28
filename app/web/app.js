@@ -679,7 +679,6 @@ function render() {
   $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps and creators" : "Search captions, creators and hashtags";
   const full = state.reading || state.review;
   $("#kinds").hidden = runbooks() || state.review;
-  $("#organise").hidden = $("#suggestions").hidden = runbooks();
   drawSuggestions();
   $("#filters").hidden = !showsRunbooks() || full;
   $("#make").hidden = !runbooks() || full;

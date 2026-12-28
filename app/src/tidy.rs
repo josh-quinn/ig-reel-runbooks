@@ -681,6 +681,21 @@ impl Db {
         })
     }
 
+    /// What each post is about: a runbook goes by its title, summary and topics, not by the caption of its reel.
+    pub fn subjects(&self, section: Section) -> Result<HashMap<i64, db::Post>> {
+        let posts = self.posts(&db::Filter::default())?;
+        let mut posts: HashMap<i64, db::Post> = posts.into_iter().map(|p| (p.id, p)).collect();
+        if section == Section::Runbooks {
+            for runbook in self.runbooks("", None)? {
+                if let Some(post) = posts.get_mut(&runbook.id) {
+                    post.caption = format!("{}\n{}", runbook.title, runbook.summary);
+                    post.hashtags = runbook.topics.join(" ");
+                }
+            }
+        }
+        Ok(posts)
+    }
+
     pub fn tidy_view(&self, section: Section) -> Result<View> {
         let stored = self.tidy_plan(section)?.ok_or(NO_PLAN)?;
         let plan = stored.plan.ok_or(NO_PLAN)?;
@@ -688,8 +703,7 @@ impl Db {
         let Outcome { folders, homes } = outcome(&now, &plan, &stored.sorted, &stored.choices);
         let misses = misses(&folders, &HashSet::new());
         let same = outcome(&now, &Plan::default(), &[], &Choices::default());
-        let posts = self.posts(&db::Filter::default())?;
-        let posts: HashMap<i64, db::Post> = posts.into_iter().map(|p| (p.id, p)).collect();
+        let posts = self.subjects(section)?;
         let moved = |(folder, post, to): Sorted| {
             let by = now.get(&folder)?.posts.get(&post)?;
             let known = posts.get(&post)?;

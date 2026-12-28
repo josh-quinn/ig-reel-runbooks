@@ -70,7 +70,7 @@ function drawSuggestions() {
     running && note(running, [h("span", { className: "spinner" }), button("Stop", stop)], "running"),
     !tidying && plan?.state === "ready" && note("The new folders are ready", [button("Review", () => openReview())]),
     !tidying && plan?.state === "failed" && note(`The plan is not finished. ${plan.reason}`, [button("Continue", continuePlan), button("Discard", discardPlan)], "error"),
-    !organising && status.organise_message && status.organise_message !== state.seen
+    !runbooks() && !organising && status.organise_message && status.organise_message !== state.seen
       && note(status.organise_message, [button("Try again", () => organise("File unsorted posts")), button("Close", () => { state.seen = status.organise_message; drawSuggestions(); })], "error"),
     !runbooks() && !organising && proposals.length > 0 && note(`${plural(proposals.length, "post")} with a suggested folder`, [button("Review", review)]),
     !runbooks() && !organising && fresh > 0 && note(`${plural(fresh, "new post")} to sort`, [button("Sort", () => organise("Sort new posts"))]));
@@ -82,8 +82,10 @@ function followTidying(before, now) {
   if (step && step !== (before.status.tidying && tidyStep(before.status.tidying))) announce(step);
   if (!before.status.tidying || now.status.tidying) return;
   const plan = now.plans[before.status.tidying.section];
-  if (plan?.state === "ready") say("The new folders are ready to review. Nothing has moved yet.");
-  if (plan?.state === "failed") say("The plan is not finished. The sidebar says why.");
+  const { section } = before.status.tidying;
+  const where = section === state.section ? "The sidebar" : section === "runbooks" ? "The sidebar of Runbooks" : "The sidebar of Posts";
+  if (plan?.state === "ready") say(`The new folders are ready. ${where} has the review. Nothing has moved yet.`);
+  if (plan?.state === "failed") say(`The plan is not finished. ${where} says why.`);
 }
 
 async function continuePlan() {

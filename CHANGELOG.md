@@ -3,7 +3,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 ### Added
 - "Tidy folders" plans the whole folder tree with Claude: broader folders, folders inside them, merges, clear names, large folders
-  split, empty ones removed. You review it as a tree before and after, and one Undo takes it back.
+  split, empty ones removed. It works for posts and for runbooks. You review it as a tree before and after, and one Undo takes it back.
 - Undo stays in the sidebar and names the change it takes back.
 - New posts of a folder that has folders inside it are counted, with a button to sort them.
 ### Changed

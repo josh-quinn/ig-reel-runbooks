@@ -43,13 +43,16 @@ the app loads nothing from Instagram.
 empty ones. The review shows the folders now and after. Untick what should stay as it is, and double-click a planned folder or press
 F2 to rename it. Your choices are kept until you apply or discard the plan. A run that stops early, for example at a usage limit,
 continues with what is missing. Before applying, the app copies the database to a file ending in `.before-tidy`, which the next tidy
-replaces. The same dialog files unsorted, selected or new posts into the folders you have. New posts of a folder that has
-folders inside it wait there until you sort them.
+replaces. Runbooks have the same button for their own folders, and new runbooks follow the tidied ones.
+
+The same dialog files unsorted, selected or new posts into the folders you have. New posts of a folder that has folders inside it
+wait there until you sort them.
 
 **AI.** Prompts, plans and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
 the post's caption, comments, creator and any transcript. A plan sends each folder's name, number of posts, common hashtags and a few
-captions, and for folders that it splits also the creator, hashtags and start of the caption of each post. A folder suggestion sends
-creator, type, the start of the caption and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
+captions, and for folders that it splits also the creator, hashtags and start of the caption of each post. For runbooks it
+sends title, summary and topics instead of caption and hashtags. A folder suggestion sends creator, type, the start of the caption
+and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
 
 **Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
 Importing keeps that list: undoing an older change leaves the imported posts in place.

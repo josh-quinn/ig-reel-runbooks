@@ -1,6 +1,6 @@
 //! Runs Claude Code with no tools: on one post, on batches of posts to suggest folders, or to plan the folder tree.
 
-use crate::db::{Filter, Post, Section};
+use crate::db::{Post, Section};
 use crate::making::Maker;
 use crate::planning::{self, BATCH};
 use crate::tidy::{self, State as PlanState};
@@ -244,8 +244,7 @@ impl Worker {
         if now.is_empty() {
             return Err("There are no folders to tidy.".into());
         }
-        let posts = db.posts(&Filter::default())?;
-        let posts = posts.into_iter().map(|p| (p.id, p)).collect();
+        let posts = db.subjects(section)?;
         let ask = |input: &Value, shape| self.ask(config, RULES, input, Some(shape));
         let plan = match stored.plan {
             Some(plan) => plan,
@@ -621,6 +620,7 @@ pub fn last_line(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Filter;
     use crate::{import, sample, test_dir};
     use std::os::unix::fs::PermissionsExt;
 

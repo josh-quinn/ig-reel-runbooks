@@ -461,6 +461,68 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_new_runbook_lands_in_the_tidied_folder() {
+        let mut db = library("rb-tidy");
+        db.file_runbooks().unwrap();
+        let ids =
+            ["Coding", "Coding / AI adoption", "Coding / Git", "Home"].map(|p| folder(&db, p));
+        let tree_of = [("work", "Work", ""), ("code", "Versions", "work")];
+        let homes: [(i64, &str, &[&str]); 4] = [
+            (ids[0], "work", &[]),
+            (ids[1], "work", &[]),
+            (ids[2], "code", &[]),
+            (ids[3], "work", &[]),
+        ];
+        db.start_plan(Section::Runbooks, "").unwrap();
+        let plan = crate::tidy::tests::plan(&tree_of, &homes);
+        db.save_plan(Section::Runbooks, "", &plan).unwrap();
+        db.plan_state(Section::Runbooks, crate::tidy::State::Ready, None)
+            .unwrap();
+        let posts_before = db.groups(Section::Posts).unwrap().len();
+        db.tidy(Section::Runbooks).unwrap();
+        let tidied = [("Work", 3), ("Work / Versions", 1)];
+        assert_eq!(tree(&db), tidied.map(|(p, n)| (p.to_string(), n)));
+        add(&db, "Later1", "Rebase", "coding", &["git"], "");
+        add(&db, "Later2", "Fix a tap", "home", &[], "");
+        add(
+            &db,
+            "Later3",
+            "Pick a model",
+            "coding",
+            &["ai-adoption"],
+            "",
+        );
+        assert_eq!(db.file_runbooks().unwrap(), 3);
+        let grown = [("Work", 6), ("Work / Versions", 2)];
+        assert_eq!(tree(&db), grown.map(|(p, n)| (p.to_string(), n)));
+        assert_eq!(db.groups(Section::Posts).unwrap().len(), posts_before);
+        // Undo brings the former folders back, with the new runbooks where they would have gone.
+        db.undo().unwrap();
+        let back = [
+            ("Coding", 4),
+            ("Coding / AI adoption", 2),
+            ("Coding / Git", 2),
+            ("Home", 2),
+        ];
+        assert_eq!(tree(&db), back.map(|(p, n)| (p.to_string(), n)));
+    }
+
+    #[test]
+    fn a_plan_for_runbooks_is_made_from_their_titles_and_topics() {
+        let mut db = library("rb-subjects");
+        db.file_runbooks().unwrap();
+        let id = db
+            .runbooks("", Some(Some(folder(&db, "Coding / Git"))))
+            .unwrap()[0]
+            .id;
+        let own = &db.subjects(Section::Runbooks).unwrap()[&id];
+        assert_eq!(own.caption, "Undo a mistake\nIn short");
+        assert_eq!(own.hashtags, "git tools");
+        let post = &db.subjects(Section::Posts).unwrap()[&id];
+        assert_eq!(post.caption, db.post(id).unwrap().caption);
+    }
+
+    #[test]
     fn a_deleted_folder_does_not_come_back() {
         let mut db = library("rb-deleted");
         db.file_runbooks().unwrap();

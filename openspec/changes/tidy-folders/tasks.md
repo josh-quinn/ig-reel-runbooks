@@ -38,8 +38,8 @@ Each group ends in a working app, with `make check` passing and its own commits.
 
 ## 5. Runbooks
 
-- [ ] 5.1 Tidy the folders of runbooks with their area and topic links; test that a new runbook lands in the tidied folder
-- [ ] 5.2 Offer the button in Runbooks; check a whole run in the browser with made-up runbooks
+- [x] 5.1 Tidy the folders of runbooks with their area and topic links; test that a new runbook lands in the tidied folder
+- [x] 5.2 Offer the button in Runbooks; check a whole run in the browser with made-up runbooks
 
 ## 6. Trial
 
