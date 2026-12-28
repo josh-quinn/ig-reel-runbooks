@@ -568,6 +568,7 @@ function folderMenu(group, anchor) {
     item("edit", "Rename", () => rename(group.id)),
     item("palette", "Change icon", () => pickIcon(group)),
     item("create_new_folder", "New folder inside", () => newGroup(group.id)),
+    item("auto_awesome", "Organize folder", state.ai.status.tidying ? null : () => organizeFolder(group)),
     item("arrow_upward", "Move up", step(group, -1)),
     item("arrow_downward", "Move down", step(group, 1)),
     list(moveInto(group)),

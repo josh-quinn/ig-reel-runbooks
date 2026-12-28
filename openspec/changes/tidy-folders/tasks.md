@@ -53,4 +53,4 @@ Each group ends in a working app, with `make check` passing and its own commits.
 - [x] 7.2 Store an order as version 5; tests for the upgrade, moving within and between levels, imports, a tidy, older undo steps and Undo
 - [x] 7.3 Drag above and below in the sidebar, "Move up" and "Move down" in the menu; check both in the browser
 - [x] 7.4 Plan, check, apply and undo one folder; tests that nothing outside it changes, also when it is nested, unticked or gone
-- [ ] 7.5 "Organize folder" in the menu with its dialog, sidebar row and review; check a whole run in the browser
+- [x] 7.5 "Organize folder" in the menu with its dialog, sidebar row and review; check a whole run in the browser

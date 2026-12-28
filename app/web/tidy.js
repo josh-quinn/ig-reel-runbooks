@@ -15,7 +15,6 @@ async function organise(first) {
   } catch (error) {
     return fail(error);
   }
-  const waiting = state.ai.plans[state.section]?.state;
   const file = (name, posts) => ({
     name, count: plural(posts.length, "post"), empty: !posts.length,
     text: `Claude suggests a folder for each post, from the folders you have. At most ${plural(Math.ceil(posts.length / 40), "request")}, on your own Claude account.`,
@@ -23,31 +22,55 @@ async function organise(first) {
   });
   const choices = [{
     name: "Tidy all folders", count: plural(size.folders, "folder"), empty: !size.folders,
-    text: `Claude plans a clearer tree for ${plural(size.folders, "folder")} with ${plural(size.posts, noun())}: broader folders, merged duplicates, no empty ones. At most ${plural(size.at_most, "request")}, on your own Claude account.`
-      + (waiting === "ready" || waiting === "failed" ? " This replaces the plan that is waiting." : ""),
-    run: async (note) => {
-      await tidy("start", { note });
-      if (state.review) history.back(); // that plan is gone
-    },
+    text: `Claude plans a clearer tree for ${plural(size.folders, "folder")} with ${plural(size.posts, noun())}: broader folders, merged duplicates, no empty ones. At most ${plural(size.at_most, "request")}, on your own Claude account.${replaces()}`,
+    run: (note) => startPlan(note),
   }];
   if (!runbooks()) {
     if (state.totals.new?.length) choices.push(file("Sort new posts", state.totals.new));
     if (state.selected.size) choices.push(file("File selected posts", [...state.selected]));
     choices.push(file("File unsorted posts", unsorted.map((p) => p.id)));
   }
-  let chosen = choices.find((c) => c.name === first && !c.empty) ?? choices.find((c) => !c.empty);
+  const chosen = choices.find((c) => c.name === first && !c.empty) ?? choices.find((c) => !c.empty);
   if (!chosen) return say("There are no folders to tidy yet.");
+  return askPlan("Tidy folders", choices, chosen);
+}
+
+const replaces = () => (["ready", "failed"].includes(state.ai.plans[state.section]?.state) ? " This replaces the plan that is waiting." : "");
+
+async function startPlan(note, within) {
+  await tidy("start", { note, within });
+  if (state.review) history.back(); // that plan is gone
+}
+
+// Plans what is inside one folder.
+async function organizeFolder({ id, name }) {
+  let size;
+  try {
+    size = await api(`${tidyPath("size")}&within=${id}`);
+  } catch (error) {
+    return fail(error);
+  }
+  if (!size.enough) return say(`${name} has too few ${noun()}s to make folders of.`);
+  const inside = size.folders > 1 ? ` and the ${plural(size.folders - 1, "folder")} inside it` : "";
+  return askPlan(`Organize ${name}`, [{
+    text: `Claude plans folders inside ${name}, from its ${plural(size.posts, noun())}${inside}. ${name} keeps its name and place, and everything outside it stays as it is. At most ${plural(size.at_most, "request")}, on your own Claude account.${replaces()}`,
+    run: (note) => startPlan(note, id),
+  }]);
+}
+
+// Asks for a note and which of the choices to start. A single choice needs no asking.
+async function askPlan(title, choices, chosen = choices[0]) {
+  const single = choices.length === 1;
   const answer = await modal("", (close) => {
-    const note = h("textarea", { rows: 2, placeholder: "Anything Claude should know? For example: keep surfing and sailing apart.", ariaLabel: "Note for Claude (optional)" });
+    const note = h("textarea", { rows: 2, placeholder: "Anything Claude should know? For example: keep surfing and sailing apart.", ariaLabel: "Note for Claude (optional)", ...(single && { "data-first": "" }) });
     const about = h("p", { className: "comment", role: "status" }, chosen.text);
-    return [dialogHead("Tidy folders", "Nothing moves until you have seen it and applied it.", close, "auto_awesome"),
+    const options = single ? [] : choices.map((c) => h("label", { className: "option" },
+      h("input", { type: "radio", name: "what", checked: c === chosen, disabled: c.empty, ...(c === chosen && { "data-first": "" }), onchange: () => { chosen = c; about.textContent = c.text; } }),
+      c.name, h("span", {}, c.count)));
+    return [dialogHead(title, "Nothing moves until you have seen it and applied it.", close, "auto_awesome"),
       h("form", { onsubmit: (e) => { e.preventDefault(); close(note.value); } },
-        h("div", { className: "dialog-body", role: "radiogroup", ariaLabel: "What to do" },
-          ...choices.map((c) => h("label", { className: "option" },
-            h("input", { type: "radio", name: "what", checked: c === chosen, disabled: c.empty, ...(c === chosen && { "data-first": "" }), onchange: () => { chosen = c; about.textContent = c.text; } }),
-            c.name, h("span", {}, c.count))),
-          note, about),
-        dialogFoot(waiting === "discarded" && h("button", { type: "button", className: "soft aside", onclick: () => { close(); restorePlan(); } }, "Bring back the last plan"),
+        h("div", { className: "dialog-body", ...(!single && { role: "radiogroup", ariaLabel: "What to do" }) }, ...options, ...(single ? [about, note] : [note, about])),
+        dialogFoot(state.ai.plans[state.section]?.state === "discarded" && h("button", { type: "button", className: "soft aside", onclick: () => { close(); restorePlan(); } }, "Bring back the last plan"),
           h("button", { type: "button", className: "soft", onclick: () => close() }, "Cancel"), h("button", { className: "primary" }, "Ask Claude")))];
   });
   if (answer === null) return;
@@ -64,6 +87,9 @@ function drawSuggestions() {
   const plan = plans?.[state.section];
   const note = (text, buttons, className = "") => h("div", { className }, h("p", { title: text }, text), h("div", {}, ...buttons));
   const button = (name, run) => h("button", { className: "soft", onclick: run }, name);
+  // A plan for one folder is of no use without that folder.
+  const planned = plan?.within && state.groups.find((g) => g.id === plan.within)?.name;
+  const gone = Boolean(plan?.within && state.groups.length && !planned) && ["ready", "failed"].includes(plan.state);
   const running = tidying ? tidyStep(tidying) : organising ? `Filing posts, ${organising.done + 1} of ${organising.total || "..."}`
     : prompts.length > 0 && `${plural(prompts.length, "prompt")} left`;
   const fresh = state.totals.new?.length;
@@ -71,8 +97,9 @@ function drawSuggestions() {
   $("#organise").disabled = Boolean(organising || tidying);
   draw($("#suggestions"),
     running && note(running, [h("span", { className: "spinner" }), button("Stop", stop)], "running"),
-    !tidying && plan?.state === "ready" && note("The new folders are ready", [button("Review", () => openReview())]),
-    !tidying && plan?.state === "failed" && note(`The plan is not finished. ${plan.reason}`, [button("Continue", continuePlan), button("Discard", discardPlan)], "error"),
+    !tidying && gone && note("The folder of the waiting plan no longer exists", [button("Discard", discardPlan)], "error"),
+    !tidying && !gone && plan?.state === "ready" && note(planned ? `${planned} is ready to review` : "The new folders are ready", [button("Review", () => openReview())]),
+    !tidying && !gone && plan?.state === "failed" && note(`The plan is not finished. ${plan.reason}`, [button("Continue", continuePlan), button("Discard", discardPlan)], "error"),
     !runbooks() && !organising && status.organise_message && status.organise_message !== state.seen
       && note(status.organise_message, [button("Try again", () => organise("File unsorted posts")), button("Close", () => { state.seen = status.organise_message; drawSuggestions(); })], "error"),
     !runbooks() && !organising && proposals.length > 0 && note(`${plural(proposals.length, "post")} with a suggested folder`, [button("Review", review)]),
@@ -87,7 +114,8 @@ function followTidying(before, now) {
   const plan = now.plans[before.status.tidying.section];
   const { section } = before.status.tidying;
   const where = section === state.section ? "The sidebar" : section === "runbooks" ? "The sidebar of Runbooks" : "The sidebar of Posts";
-  if (plan?.state === "ready") say(`The new folders are ready. ${where} has the review. Nothing has moved yet.`);
+  const planned = section === state.section && plan?.within && groupName(plan.within);
+  if (plan?.state === "ready") say(`${planned ? `The new folders in ${planned}` : "The new folders"} are ready. ${where} has the review. Nothing has moved yet.`);
   if (plan?.state === "failed") say(`The plan is not finished. ${where} says why.`);
 }
 
@@ -121,7 +149,8 @@ async function openReview(push = true) {
     return fail(error);
   }
   if (state.plan.state !== "ready") return say("That plan is no longer waiting.");
-  Object.assign(state, { review: true, reading: false, open: null, detail: null, unfolded: new Set(), twig: {}, naming: null });
+  // A single folder starts open, because it is the only row.
+  Object.assign(state, { review: true, reading: false, open: null, detail: null, unfolded: new Set(state.plan.within ? ["khere"] : []), twig: {}, naming: null });
   state.selected.clear();
   if (push) history.pushState({ review: state.section }, "");
   render();
@@ -167,13 +196,19 @@ function decide(change, told) {
   });
 }
 
-function become() {
-  const { before, after } = state.plan;
-  return `${plural(before.length, "folder")} become${before.length === 1 ? "s" : ""} ${after.length}`;
+function become(past) {
+  const { before, after, within } = state.plan;
+  const verb = (one, then) => (past ? then : one);
+  if (!within) return `${plural(before.length, "folder")} ${verb(before.length === 1 ? "becomes" : "become", "became")} ${after.length}`;
+  // The folder itself stays, so only those inside it count.
+  const [now, then] = [before.length - 1, after.length - 1];
+  const { name } = before[0];
+  if (!now) return `${name} ${verb("gets", "got")} ${plural(then, "folder")}`;
+  return `${plural(now, "folder")} in ${name} ${verb(now === 1 ? "becomes" : "become", "became")} ${then}`;
 }
 
 async function applyPlan() {
-  const text = become().replace(/becomes?/, "became");
+  const text = become(true);
   try {
     await tidy("apply");
   } catch (error) {
@@ -271,14 +306,15 @@ function rowsThen(shape) {
     const f = after[at];
     const key = f.key === null ? `f${f.id}` : `k${f.key}`;
     const merged = sources[at].filter((id) => kept.has(id) || changes(id));
-    const listed = f.key !== null && (sources[at].length > 1 || inside(at).length > 0) ? merged : [];
+    // With a single folder in it the row itself has the same tick.
+    const listed = f.key !== null && below(at).length > 1 && (sources[at].length > 1 || inside(at).length > 0) ? merged : [];
     const open = inside(at).length || listed.length || posts[at].length ? state.unfolded.has(key) : null;
-    rows.push({ key, level, name: f.name, count: f.count, symbol: groupIcon(f), detail: about(at), ids: below(at), open, plan: f.key, self: f.id, ...tick(below(at)) });
+    rows.push({ key, level, name: f.name, count: f.count, symbol: groupIcon(f), detail: about(at), ids: below(at), open, plan: state.plan.within && f.key === "here" ? null : f.key, self: f.id, ...tick(below(at)) });
     if (!open) return;
     for (const child of inside(at)) walk(child, level + 1);
     for (const id of listed) {
       const now = before[was.get(id)];
-      rows.push({ key: `s${id}`, level: level + 1, name: path(before, was.get(id)), count: Object.keys(now.posts).length, symbol: "call_merge", detail: "goes in here", ids: [id], self: id, open: null, ...tick([id]) });
+      rows.push({ key: `s${id}`, level: level + 1, name: path(before, was.get(id)), count: Object.keys(now.posts).length, symbol: "call_merge", detail: id === f.id ? "the folder itself" : "goes in here", ids: [id], self: id, open: null, ...tick([id]) });
     }
     if (!posts[at].length) return;
     const on = posts[at].filter((p) => !p.stays);
@@ -304,7 +340,7 @@ function rowsThen(shape) {
 }
 
 function drawReview() {
-  const { misses, after } = state.plan;
+  const { misses, before, after, within } = state.plan;
   const shape = planShape();
   const moving = [...shape.sortedFrom.values()].flat().length;
   const changed = [...shape.was.keys()].some(shape.changes);
@@ -317,8 +353,8 @@ function drawReview() {
   const then = tree("then", "Folders after applying", rowsThen(shape));
   draw($("main"), h("div", { className: "review" },
     h("div", { className: "review-head" },
-      h("h2", { id: "review-title", tabIndex: -1 }, "Review the new folders"),
-      h("p", {}, `${become()}, ${top} of them at the top level.${moving ? ` ${plural(moving, noun())} ${moving === 1 ? "is" : "are"} sorted one by one.` : ""} Untick what should stay as it is. You can undo it afterwards.`),
+      h("h2", { id: "review-title", tabIndex: -1 }, within ? `Review ${before[0].name}` : "Review the new folders"),
+      h("p", {}, `${become()}${within ? "" : `, ${top} of them at the top level`}.${moving ? ` ${plural(moving, noun())} ${moving === 1 ? "is" : "are"} sorted one by one.` : ""} Untick what should stay as it is. You can undo it afterwards.`),
       misses.length > 0 && h("details", { className: "more-text" }, h("summary", {}, `${plural(misses.length, "thing")} to look at`, icon("expand_more")), h("ul", {}, ...misses.map((text) => h("li", {}, text))))),
     h("div", { className: "trees" },
       h("section", { className: "now" }, h("h3", { className: "label" }, "Now"), now),

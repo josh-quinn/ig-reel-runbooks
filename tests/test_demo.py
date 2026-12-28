@@ -68,3 +68,13 @@ def test_the_tour_names_the_buttons_as_the_app_does():
         assert f'"{name}"' in pages
         assert f'"{name}"' in tour
     assert "Organise with AI" not in tour
+
+
+def test_the_page_scripts_do_not_overwrite_each_other():
+    # They share one global scope, where a second function of the same name silently replaces the first.
+    names = [
+        name
+        for script in sorted((ROOT / "app" / "web").glob("*.js"))
+        for name in re.findall(r"^(?:async )?(?:function|const|let) (\w+)", script.read_text(), re.M)
+    ]
+    assert sorted({name for name in names if names.count(name) > 1}) == []

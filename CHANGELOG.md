@@ -4,6 +4,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 - "Tidy folders" plans the whole folder tree with Claude: broader folders, folders inside them, merges, clear names, large folders
   split, empty ones removed. It works for posts and for runbooks. You review it as a tree before and after, and one Undo takes it back.
+- "Organize folder" in the menu of a folder plans only what is inside it, with the same review and Undo.
 - Folders can be dragged into any order, also between levels. "Move up" and "Move down" in the menu of a folder do the same.
 - Undo stays in the sidebar and names the change it takes back.
 - New posts of a folder that has folders inside it are counted, with a button to sort them.

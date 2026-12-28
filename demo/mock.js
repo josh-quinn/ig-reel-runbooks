@@ -151,7 +151,7 @@
     if (path === "/api/organise") return organise() ?? {};
     // The dialog asks how large a tidy would be. Planning one is left to the app.
     if (path === "/api/tidy" && body === undefined && query.get("part") === "size") {
-      return { folders: state.groups.length, posts: state.here.size, at_most: 2 + Math.ceil(state.here.size / 40) };
+      return { folders: state.groups.length, posts: state.here.size, at_most: 2 + Math.ceil(state.here.size / 40), enough: true };
     }
     if (path === "/api/stop") { state.status.organising = null; state.status.prompts = []; return {}; }
     if (path === "/api/prompt") return prompt(body) ?? {};

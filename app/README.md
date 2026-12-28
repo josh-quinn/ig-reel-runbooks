@@ -45,6 +45,8 @@ empty ones. The review shows the folders now and after. Untick what should stay 
 F2 to rename it. Your choices are kept until you apply or discard the plan. A run that stops early, for example at a usage limit,
 continues with what is missing. Before applying, the app copies the database to a file ending in `.before-tidy`, which the next tidy
 replaces. Runbooks have the same button for their own folders, and new runbooks follow the tidied ones.
+"Organize folder" in the menu of a folder does this for that folder alone: it keeps its name and place, and nothing outside it
+changes. One plan waits at a time for posts and one for runbooks, so a new plan replaces the waiting one.
 
 The same dialog files unsorted, selected or new posts into the folders you have. New posts of a folder that has folders inside it
 wait there until you sort them.
