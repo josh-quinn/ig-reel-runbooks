@@ -518,6 +518,7 @@ mod tests {
         let worker = worker(&dir);
         let mut get = |url| handle(&mut db, &worker, 8737, &request("GET", url, None, ""));
         let page = String::from_utf8(get("/").body).unwrap();
+        assert!(page.contains(r#"<img class="logo" src="/favicon.png" alt="">Reel Runbooks</h1>"#));
         for (rel, url) in [("icon", "/favicon.png"), ("apple-touch-icon", "/icon.png")] {
             assert!(page.contains(&format!(r#"<link rel="{rel}" href="{url}""#)));
             let icon = get(url);
