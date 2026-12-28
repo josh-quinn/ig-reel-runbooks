@@ -25,7 +25,10 @@ async function organise(first) {
     name: "Tidy all folders", count: plural(size.folders, "folder"), empty: !size.folders,
     text: `Claude plans a clearer tree for ${plural(size.folders, "folder")} with ${plural(size.posts, noun())}: broader folders, merged duplicates, no empty ones. At most ${plural(size.at_most, "request")}, on your own Claude account.`
       + (waiting === "ready" || waiting === "failed" ? " This replaces the plan that is waiting." : ""),
-    run: (note) => tidy("start", { note }),
+    run: async (note) => {
+      await tidy("start", { note });
+      if (state.review) history.back(); // that plan is gone
+    },
   }];
   if (!runbooks()) {
     if (state.totals.new?.length) choices.push(file("Sort new posts", state.totals.new));
@@ -136,7 +139,10 @@ async function closeReview() {
 // After an import or another change of the folders while the review is open.
 async function refreshReview() {
   try {
-    state.plan = await api(tidyPath());
+    const plan = await api(tidyPath());
+    if (!state.review) return;
+    if (plan.state !== "ready") return history.back();
+    state.plan = plan;
     drawReview();
   } catch (error) {
     fail(error);
@@ -298,7 +304,7 @@ function rowsThen(shape) {
 }
 
 function drawReview() {
-  const { sorted, misses, after } = state.plan;
+  const { misses, after } = state.plan;
   const shape = planShape();
   const moving = [...shape.sortedFrom.values()].flat().length;
   const changed = [...shape.was.keys()].some(shape.changes);
@@ -312,7 +318,7 @@ function drawReview() {
   draw($("main"), h("div", { className: "review" },
     h("div", { className: "review-head" },
       h("h2", { id: "review-title", tabIndex: -1 }, "Review the new folders"),
-      h("p", {}, `${become()}, ${top} of them at the top level.${sorted.length ? ` ${plural(moving, noun())} ${moving === 1 ? "is" : "are"} sorted one by one.` : ""} Untick what should stay as it is. You can undo it afterwards.`),
+      h("p", {}, `${become()}, ${top} of them at the top level.${moving ? ` ${plural(moving, noun())} ${moving === 1 ? "is" : "are"} sorted one by one.` : ""} Untick what should stay as it is. You can undo it afterwards.`),
       misses.length > 0 && h("details", { className: "more-text" }, h("summary", {}, `${plural(misses.length, "thing")} to look at`, icon("expand_more")), h("ul", {}, ...misses.map((text) => h("li", {}, text))))),
     h("div", { className: "trees" },
       h("section", { className: "now" }, h("h3", { className: "label" }, "Now"), now),

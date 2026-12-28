@@ -490,6 +490,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 .twig[aria-level="6"], .twig[aria-level="7"] { padding-left: 106px; }
 .twig:hover { background: var(--surface-low); }
 .twig.match { background: var(--surface-high); }
+.twig.match .detail, .twig.match .count { color: var(--on-surface); }
 .twig:focus-visible, .twig:focus { outline: 2px solid var(--on-surface); outline-offset: -2px; }
 .twig .twist { flex: none; width: 24px; height: 24px; padding: 0; color: var(--on-surface-variant); }
 .twig .twist svg { width: 14px; height: 14px; transition: transform 0.15s; }
