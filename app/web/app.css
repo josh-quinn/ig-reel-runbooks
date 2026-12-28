@@ -63,8 +63,7 @@ main:focus, aside:focus { outline: none; }
 
 header { grid-area: header; display: flex; align-items: center; padding: 0 20px; }
 h1 { display: flex; align-items: center; flex: none; gap: 8px; margin-right: 24px; font: 700 17px/24px var(--display); letter-spacing: -0.425px; }
-.logo { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; background: var(--primary); color: var(--on-primary); }
-.logo svg { width: 15px; height: 15px; }
+.logo { width: 24px; height: 24px; }
 .search {
   display: flex; align-items: center; gap: 8px; flex: 0 1 288px; min-width: 120px; height: 32px; margin-right: 20px; padding: 0 12px;
   border-radius: 8px; background: var(--surface-low); color: var(--on-surface-variant);

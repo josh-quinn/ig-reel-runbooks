@@ -15,6 +15,8 @@ const UPDATING: &str = include_str!("../web/updating.js");
 const PLAYER: &str = include_str!("../web/player.js");
 const STYLE: &str = include_str!("../web/app.css");
 const ICONS: &str = include_str!("../web/icons.js");
+const FAVICON: &[u8] = include_bytes!("../web/favicon.png");
+const APP_ICON: &[u8] = include_bytes!("../web/icon.png");
 const INTER: &[u8] = include_bytes!("../web/fonts/Inter.ttf");
 const SPACE_GROTESK: &[u8] = include_bytes!("../web/fonts/SpaceGrotesk.ttf");
 
@@ -245,6 +247,8 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("GET", "/player.js") => Ok(reply(200, "text/javascript; charset=utf-8", PLAYER)),
         ("GET", "/app.css") => Ok(reply(200, "text/css; charset=utf-8", STYLE)),
         ("GET", "/icons.js") => Ok(reply(200, "text/javascript; charset=utf-8", ICONS)),
+        ("GET", "/favicon.png") => Ok(reply(200, "image/png", FAVICON)),
+        ("GET", "/icon.png") => Ok(reply(200, "image/png", APP_ICON)),
         ("GET", "/fonts/Inter.ttf") => Ok(reply(200, "font/ttf", INTER)),
         ("GET", "/fonts/SpaceGrotesk.ttf") => Ok(reply(200, "font/ttf", SPACE_GROTESK)),
         ("GET", "/api/posts") => {
@@ -505,6 +509,22 @@ mod tests {
         assert!(db.groups(Section::Posts).unwrap().is_empty());
         let own = request("POST", "/api/groups", Some("http://127.0.0.1:8737"), body);
         assert_eq!(handle(&mut db, &worker, 8737, &own).status, 200);
+    }
+
+    #[test]
+    fn serves_every_icon_the_page_names() {
+        let dir = test_dir("server-icons");
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        let worker = worker(&dir);
+        let mut get = |url| handle(&mut db, &worker, 8737, &request("GET", url, None, ""));
+        let page = String::from_utf8(get("/").body).unwrap();
+        assert!(page.contains(r#"<img class="logo" src="/favicon.png" alt="">Reel Runbooks</h1>"#));
+        for (rel, url) in [("icon", "/favicon.png"), ("apple-touch-icon", "/icon.png")] {
+            assert!(page.contains(&format!(r#"<link rel="{rel}" href="{url}""#)));
+            let icon = get(url);
+            assert_eq!((icon.status, icon.kind), (200, "image/png"));
+            assert!(icon.body.starts_with(b"\x89PNG"));
+        }
     }
 
     #[test]
