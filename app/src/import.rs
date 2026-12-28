@@ -1142,6 +1142,95 @@ mod tests {
     }
 
     #[test]
+    fn both_sources_respect_a_tidied_tree() {
+        use crate::tidy::{State, tests::plan};
+        for source in ["program", "official"] {
+            let (mut db, export) = library(&format!("tidied-{source}"));
+            run(&mut db, &export).unwrap();
+            let [food, code, travel] = ["Food", "Code", "Travel"].map(|name| group(&db, name));
+            // Travel is empty, and its two posts are where the owner put them.
+            let moved = ["SAMPLE01", "SAMPLE05"].map(|c| id_of(&db, c));
+            db.place(&moved, &[food], &[], true).unwrap();
+            // Food and Travel become Life, and Code is split.
+            let all = plan(
+                &[
+                    ("life", "Life", ""),
+                    ("tech", "Tech", ""),
+                    ("git", "Git", "tech"),
+                ],
+                &[
+                    (food, "life", &[]),
+                    (travel, "life", &[]),
+                    (code, "tech", &["git"]),
+                ],
+            );
+            db.save_plan(Section::Posts, "", &all).unwrap();
+            let git = (code, id_of(&db, "SAMPLE02"), Some("git".to_string()));
+            db.save_sorted(Section::Posts, &[git]).unwrap();
+            db.plan_state(Section::Posts, State::Ready, None).unwrap();
+            db.tidy(Section::Posts).unwrap();
+
+            let mut bring = |new: &str, listed: [(&str, &str, &[&str]); 4]| {
+                let dir = match source {
+                    "program" => {
+                        let listed =
+                            listed.map(|(id, name, codes)| (id, name, codes.len() as i64, codes));
+                        news(&export, &[(new, 2_000_000_000, false)], &listed)
+                    }
+                    _ => official(
+                        &export,
+                        &[new],
+                        &listed.map(|(_, name, codes)| (name, codes)),
+                    ),
+                };
+                run(&mut db, &dir).unwrap();
+            };
+            // New posts of a merged, an emptied and a split folder, a filed post in another collection, and a new
+            // collection of filed posts.
+            bring(
+                "NEW1",
+                [
+                    ("1", "Food", &["SAMPLE00", "SAMPLE04", "SAMPLE08", "NEW1"]),
+                    ("2", "Travel", &["SAMPLE01", "SAMPLE05", "SAMPLE02"]),
+                    ("3", "Code", &["SAMPLE00", "SAMPLE02"]),
+                    ("4", "Best", &["SAMPLE04"]),
+                ],
+            );
+            // The same collections, all renamed on Instagram.
+            bring(
+                "NEW2",
+                [
+                    ("1", "Eating", &["SAMPLE00", "SAMPLE04", "SAMPLE08", "NEW1"]),
+                    ("2", "Trips", &["SAMPLE01", "SAMPLE05", "SAMPLE02", "NEW2"]),
+                    ("3", "Programming", &["SAMPLE00", "SAMPLE02", "NEW2"]),
+                    ("4", "Finest", &["SAMPLE04"]),
+                ],
+            );
+            let life: &[&str] = &[
+                "NEW1", "NEW2", "SAMPLE00", "SAMPLE01", "SAMPLE04", "SAMPLE05", "SAMPLE08",
+            ];
+            let expected = [
+                folder("Life", life),
+                folder("Tech", &["NEW2", "SAMPLE00"]),
+                folder("Tech / Git", &["SAMPLE02"]),
+            ];
+            assert_eq!(tree(&db), expected, "{source}");
+            db.undo().unwrap();
+            let expected = [
+                folder("Code", &["NEW2", "SAMPLE00", "SAMPLE02"]),
+                folder(
+                    "Food",
+                    &[
+                        "NEW1", "SAMPLE00", "SAMPLE01", "SAMPLE04", "SAMPLE05", "SAMPLE08",
+                    ],
+                ),
+                folder("Travel", &["NEW2"]),
+            ];
+            assert_eq!(tree(&db), expected, "{source}, undone");
+        }
+    }
+
+    #[test]
     fn undo_steps_follow_several_imports() {
         let (mut db, export) = library("undo-twice");
         run(&mut db, &export).unwrap();

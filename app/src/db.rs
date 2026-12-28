@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE app_schema (version INTEGER NOT NULL);
@@ -54,6 +54,13 @@ CREATE TABLE updates (
   id INTEGER PRIMARY KEY, full INTEGER NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL,
   new_posts INTEGER NOT NULL, placed INTEGER NOT NULL);
 CREATE TABLE collection_counts (source_id TEXT PRIMARY KEY, count INTEGER NOT NULL);
+";
+
+/// New in version 4. At most one plan for the folders of each section, see `tidy.rs`. Plan, sorted posts and choices are JSON.
+const PLANS: &str = "
+CREATE TABLE plans (
+  section TEXT PRIMARY KEY, state TEXT NOT NULL, note TEXT NOT NULL, reason TEXT, plan TEXT,
+  sorted TEXT NOT NULL DEFAULT '[]', choices TEXT NOT NULL DEFAULT '{}');
 ";
 
 /// How each table of the app's former own database, attached as `old`, is copied. Undo history stays behind.
@@ -203,6 +210,12 @@ struct Snapshot {
     membership: Vec<(i64, i64, String)>,
     /// The AI suggestions that the edit used up, so that undo offers them again.
     used: Vec<Waiting>,
+    /// The ones that went on waiting. Undo gives them their former folders, but does not bring back a dismissed one.
+    #[serde(default)]
+    waiting: Vec<Waiting>,
+    /// The section whose plan the edit applied, so that undo offers the plan again.
+    #[serde(default)]
+    tidied: Option<String>,
 }
 
 /// id, name, parent, icon, section
@@ -242,11 +255,13 @@ pub fn filed(conn: &Connection) -> Result<HashSet<i64>> {
         .collect())
 }
 
-/// SQLite gives the id of a deleted folder to the next one, but an undo step can still bring the deleted one back.
+/// SQLite gives the id of a deleted folder to the next one, but an undo step can still bring the deleted one back, and a
+/// plan can still name it.
 pub fn unused_group_id(tx: &Transaction) -> Result<i64> {
     let sql = "SELECT 1 + max(
         (SELECT ifnull(max(id), 0) FROM groups),
-        (SELECT ifnull(max(json_extract(g.value, '$[0]')), 0) FROM undo, json_each(undo.state, '$.groups') g))";
+        (SELECT ifnull(max(json_extract(g.value, '$[0]')), 0) FROM undo, json_each(undo.state, '$.groups') g),
+        (SELECT ifnull(max(json_extract(f.value, '$.id')), 0) FROM plans, json_each(plans.plan, '$.folders') f))";
     Ok(tx.query_row(sql, [], |r| r.get(0))?)
 }
 
@@ -497,6 +512,16 @@ impl Db {
         label: &str,
         change: impl FnOnce(&Transaction) -> Result<T>,
     ) -> Result<T> {
+        self.edit_with(label, None, |tx| Ok((change(tx)?, HashMap::new())))
+    }
+
+    /// `tidied` is the section whose plan this applies. The change also returns which folder took over each one that is gone.
+    pub fn edit_with<T>(
+        &mut self,
+        label: &str,
+        tidied: Option<Section>,
+        change: impl FnOnce(&Transaction) -> Result<(T, HashMap<i64, i64>)>,
+    ) -> Result<T> {
         let tx = self.conn.transaction()?;
         let mut before = Snapshot {
             groups: group_rows(&tx)?,
@@ -507,12 +532,14 @@ impl Db {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?,
             used: waiting(&tx)?,
+            waiting: Vec::new(),
+            tidied: tidied.map(|s| s.name().to_string()),
         };
         let old_paths = paths(&tx, Section::Posts)?;
-        let done = change(&tx)?;
-        let left = waiting(&tx)?;
-        before.used.retain(|w| !left.contains(w));
-        follow(&tx, &old_paths)?;
+        let (done, heirs) = change(&tx)?;
+        follow(&tx, &old_paths, &heirs)?;
+        let left: HashSet<i64> = waiting(&tx)?.iter().map(|w| w.0).collect();
+        (before.waiting, before.used) = before.used.into_iter().partition(|w| left.contains(&w.0));
         tx.execute(
             "INSERT INTO undo (label, state) VALUES (?, ?)",
             params![label, serde_json::to_string(&before)?],
@@ -553,10 +580,18 @@ impl Db {
         for row in before.membership {
             tx.execute("INSERT INTO membership VALUES (?, ?, ?)", row)?;
         }
+        follow(&tx, &old_paths, &HashMap::new())?;
+        for (id, post, from, into) in before.waiting {
+            let sql = "UPDATE proposals SET from_group = ?3, into_group = ?4 WHERE id = ?1 AND post_id IS ?2";
+            tx.execute(sql, params![id, post, from, into])?;
+        }
         for row in before.used {
             tx.execute("INSERT OR IGNORE INTO proposals VALUES (?, ?, ?, ?)", row)?;
         }
-        follow(&tx, &old_paths)?;
+        if let Some(section) = before.tidied {
+            let sql = "UPDATE plans SET state = 'ready' WHERE section = ? AND state = 'applied'";
+            tx.execute(sql, [section])?;
+        }
         tx.execute("DELETE FROM undo WHERE id = ?", [id])?;
         tx.commit()?;
         Ok(label)
@@ -575,12 +610,13 @@ impl Db {
             return Err(APART.into());
         }
         self.edit(&format!("Created {name}"), |tx| {
+            let id = unused_group_id(tx)?;
             tx.execute(
-                "INSERT INTO groups (name, parent_id, section) VALUES (?, ?, ?)",
-                params![name, parent, section.name()],
+                "INSERT INTO groups (id, name, parent_id, section) VALUES (?, ?, ?, ?)",
+                params![id, name, parent, section.name()],
             )
             .map_err(|_| taken(name))?;
-            Ok(tx.last_insert_rowid())
+            Ok(id)
         })
     }
 
@@ -636,11 +672,11 @@ impl Db {
         self.edit(&format!("Combined {other} and {name}"), |tx| {
             outside(tx, id, onto)?;
             let parent = parent(tx, onto)?;
+            let made = unused_group_id(tx)?;
             tx.execute(
-                "INSERT INTO groups (name, parent_id, section) SELECT ?, parent_id, section FROM groups WHERE id = ?",
-                params![free_name(tx, parent, &both, &section_of(tx, onto)?)?, onto],
+                "INSERT INTO groups (id, name, parent_id, section) SELECT ?, ?, parent_id, section FROM groups WHERE id = ?",
+                params![made, free_name(tx, parent, &both, &section_of(tx, onto)?)?, onto],
             )?;
-            let made = tx.last_insert_rowid();
             for (group, name) in [(onto, &other), (id, &name)] {
                 put(tx, group, Some(made), name)?;
             }
@@ -887,6 +923,23 @@ fn back_up(conn: &Connection, database: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Only the last one is kept. It is written beside the former one first, so a failure leaves that as it was.
+pub fn back_up_before_tidy(conn: &Connection) -> Result<()> {
+    let database = conn.path().ok_or("the database is not a file")?;
+    let (backup, part) = (
+        format!("{database}.before-tidy"),
+        format!("{database}.before-tidy.part"),
+    );
+    let made = conn
+        .backup(MAIN_DB, &part, None::<fn(rusqlite::backup::Progress)>)
+        .map_err(crate::Error::from)
+        .and_then(|()| Ok(std::fs::rename(&part, &backup)?));
+    made.map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("The database could not be backed up, so nothing was changed: {e}").into()
+    })
+}
+
 fn upgrade(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
     let from = version(&tx)?.unwrap_or(VERSION);
@@ -899,6 +952,11 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     if from < 3 {
         tx.execute_batch(UPDATES)?;
+    }
+    if from < 4 {
+        // Merging folders is part of a plan now. Suggestions for posts stay.
+        tx.execute_batch(PLANS)?;
+        tx.execute("DELETE FROM proposals WHERE post_id IS NULL", [])?;
     }
     tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
     tx.commit()?;
@@ -915,6 +973,7 @@ fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
     if version(&tx)?.is_none() {
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(UPDATES)?;
+        tx.execute_batch(PLANS)?;
         tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
         if old.is_some() {
             copy(&tx)?;
@@ -954,7 +1013,7 @@ fn copy(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-fn rows<T>(
+pub fn rows<T>(
     conn: &Connection,
     sql: &str,
     read: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>,
@@ -1056,7 +1115,7 @@ fn outside(conn: &Connection, id: i64, target: i64) -> Result<()> {
     Ok(())
 }
 
-const SEPARATOR: &str = " / ";
+pub const SEPARATOR: &str = " / ";
 
 fn paths(conn: &Connection, section: Section) -> Result<HashMap<i64, String>> {
     let sql = "WITH RECURSIVE tree (id, path) AS (
@@ -1085,26 +1144,35 @@ fn folder_at(tx: &Transaction, path: &str) -> Result<i64> {
         parent = Some(match known {
             Some(id) => id,
             None => {
-                let sql = "INSERT INTO groups (name, parent_id) VALUES (?, ?)";
-                tx.execute(sql, params![clean(name)?, parent])?;
-                tx.last_insert_rowid()
+                let id = unused_group_id(tx)?;
+                let sql = "INSERT INTO groups (id, name, parent_id) VALUES (?, ?, ?)";
+                tx.execute(sql, params![id, clean(name)?, parent])?;
+                id
             }
         });
     }
     Ok(parent.ok_or("A folder needs a name.")?)
 }
 
-/// Suggestions name their folder by path, so they change along with a folder that was renamed or moved.
-fn follow(tx: &Transaction, old: &HashMap<i64, String>) -> Result<()> {
-    for (id, new) in paths(tx, Section::Posts)? {
-        let Some(old) = old.get(&id).filter(|old| **old != new) else {
+/// Suggestions name their folder by path, so they change along with a folder that was renamed or moved, or that went into
+/// its heir.
+fn follow(tx: &Transaction, old: &HashMap<i64, String>, heirs: &HashMap<i64, i64>) -> Result<()> {
+    let new = paths(tx, Section::Posts)?;
+    for (proposal, _, _, into) in waiting(tx)? {
+        let holds = |path: &str| {
+            let rest = into.strip_prefix(path);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(SEPARATOR))
+        };
+        let nearest = old.iter().filter(|(_, path)| holds(path));
+        let Some((id, path)) = nearest.max_by_key(|(_, path)| path.len()) else {
             continue;
         };
-        tx.execute(
-            "UPDATE proposals SET into_group = ?2 || substr(into_group, length(?1) + 1)
-             WHERE into_group = ?1 OR substr(into_group, 1, length(?1) + 3) = ?1 || ' / '",
-            [old, &new],
-        )?;
+        let now = new.get(id).or_else(|| new.get(heirs.get(id)?));
+        if let Some(now) = now.filter(|now| *now != path) {
+            let into = format!("{now}{}", &into[path.len()..]);
+            let sql = "UPDATE proposals SET into_group = ? WHERE id = ?";
+            tx.execute(sql, params![into, proposal])?;
+        }
     }
     Ok(())
 }
@@ -1426,7 +1494,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.conn
             .execute_batch(
                 "INSERT INTO folders (name, group_id) SELECT name, id FROM groups;
-                 ALTER TABLE folders DROP COLUMN section; DROP TABLE updates; DROP TABLE collection_counts;
+                 ALTER TABLE folders DROP COLUMN section; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
                  UPDATE app_schema SET version = 1;",
             )
             .unwrap();
@@ -1459,11 +1527,11 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         let food = db.create_group("Food", None, Section::Posts).unwrap();
         db.rename_group(food, "Meals").unwrap();
         db.conn
-            .execute_batch("DROP TABLE updates; DROP TABLE collection_counts; UPDATE app_schema SET version = 2;")
+            .execute_batch("DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts; UPDATE app_schema SET version = 2;")
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, &dir).unwrap();
-        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), 3);
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), VERSION);
         assert_eq!(number(&db.conn, "SELECT count(*) FROM updates"), 0);
         assert_eq!(
             number(&db.conn, "SELECT count(*) FROM collection_counts"),
@@ -1474,6 +1542,30 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         let made = std::fs::read_dir(&dir).unwrap();
         let names = made.map(|f| f.unwrap().file_name().into_string().unwrap());
         assert_eq!(names.filter(|n| n.contains(".bak-")).count(), 1);
+    }
+
+    #[test]
+    fn an_upgrade_from_version_3_drops_waiting_merges_and_keeps_the_rest() {
+        let dir = test_dir("db-upgrade-3");
+        let file = dir.join("app.db");
+        let mut db = Db::open(&file, &dir).unwrap();
+        let food = db.create_group("Food", None, Section::Posts).unwrap();
+        db.rename_group(food, "Meals").unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO posts VALUES (1, 'P1', '', 'video', '', '', '', 0, 1, 0, 0);
+                 INSERT INTO proposals (post_id, from_group, into_group) VALUES (NULL, 1, 'Home'), (1, NULL, 'Meals');
+                 DROP TABLE plans; UPDATE app_schema SET version = 3;",
+            )
+            .unwrap();
+        drop(db);
+        let mut db = Db::open(&file, &dir).unwrap();
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), 4);
+        assert_eq!(number(&db.conn, "SELECT count(*) FROM plans"), 0);
+        assert_eq!(db.proposals().unwrap()[0].change, "Unsorted → Meals");
+        assert_eq!(db.proposals().unwrap().len(), 1);
+        db.undo().unwrap();
+        assert_eq!(db.groups(Section::Posts).unwrap()[0].name, "Food");
     }
 
     #[test]

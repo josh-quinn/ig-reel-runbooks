@@ -12,11 +12,11 @@ Each group ends in a working app, with `make check` passing and its own commits.
 
 ## 2. Plan and apply without AI
 
-- [ ] 2.1 Add the `plans` table as version 4; test the upgrade from version 3 with waiting suggestions of both kinds
-- [ ] 2.2 Check a plan: lost, doubled and unknown folders, circles, equal names, depth, limits; one test per fault
-- [ ] 2.3 Compute the new tree from plan and choices; tests for merge, nest, rename, split, unpack, unticked folder, unticked post and drift
-- [ ] 2.4 Apply it in one step after a backup; tests that no post loses its last folder, links follow, one Undo restores all, a failed backup changes nothing
-- [ ] 2.5 Import after a tidy: run every import scenario of `folder-tree` and `post-library` on a tidied library, in both formats
+- [x] 2.1 Add the `plans` table as version 4; test the upgrade from version 3 with waiting suggestions of both kinds
+- [x] 2.2 Check a plan: lost, doubled and unknown folders, circles, equal names, depth, limits; one test per fault
+- [x] 2.3 Compute the new tree from plan and choices; tests for merge, nest, rename, split, unpack, unticked folder, unticked post and drift
+- [x] 2.4 Apply it in one step after a backup; tests that no post loses its last folder, links follow, one Undo restores all, a failed backup changes nothing
+- [x] 2.5 Import after a tidy: run every import scenario of `folder-tree` and `post-library` on a tidied library, in both formats
 
 ## 3. Ask Claude
 
