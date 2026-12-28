@@ -395,7 +395,8 @@ fn place(
             seen.push((post, link));
             if !filed.contains(&post) {
                 placed += tx.execute(
-                    "INSERT OR IGNORE INTO membership SELECT ?, group_id, 'import' FROM folders
+                    "INSERT OR IGNORE INTO membership SELECT ?, group_id,
+                       iif(EXISTS (SELECT 1 FROM groups WHERE parent_id = group_id), 'new', 'import') FROM folders
                      WHERE id = ? AND group_id IS NOT NULL",
                     [post, link],
                 )?;
@@ -1228,6 +1229,39 @@ mod tests {
             ];
             assert_eq!(tree(&db), expected, "{source}, undone");
         }
+    }
+
+    #[test]
+    fn new_posts_of_a_split_folder_wait_until_somebody_looks_at_them() {
+        let (mut db, export) = library("waiting");
+        run(&mut db, &export).unwrap();
+        let (code, food) = (group(&db, "Code"), group(&db, "Food"));
+        let git = db.create_group("Git", Some(code), Section::Posts).unwrap();
+        assert!(db.new_posts().unwrap().is_empty());
+        let codes = ["NEW1", "NEW2", "NEW3", "NEW4"];
+        let posts = codes.map(|c| (c, 2_000_000_000, false));
+        let listed: [(&str, &str, i64, &[&str]); 2] =
+            [("1", "Code", 7, &codes), ("2", "Food", 4, &["NEW1"])];
+        run(&mut db, &news(&export, &posts, &listed)).unwrap();
+        let [one, two, three, four] = codes.map(|c| id_of(&db, c));
+        assert_eq!(db.new_posts().unwrap(), [one, two, three, four]);
+        db.place(&[one], &[git], &[], true).unwrap();
+        db.suggest(two, Some(code), "Code / Git").unwrap();
+        assert_eq!(
+            db.new_posts().unwrap(),
+            [three, four],
+            "a suggestion is waiting for the second"
+        );
+        let waiting = db.proposals().unwrap()[0].id;
+        db.dismiss(&[waiting]).unwrap();
+        db.no_longer_new(&[three]).unwrap();
+        assert_eq!(db.new_posts().unwrap(), [four]);
+        db.delete_group(git).unwrap();
+        assert!(
+            db.new_posts().unwrap().is_empty(),
+            "nothing to sort them into"
+        );
+        assert!(!db.post(one).unwrap().groups.contains(&food));
     }
 
     #[test]

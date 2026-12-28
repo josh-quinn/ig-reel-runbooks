@@ -392,18 +392,24 @@ impl Worker {
                         "group": {"type": "string"}}}}}})),
             )?;
             let choices: Choices = serde_json::from_value(answer)?;
+            let mut kept = Vec::new();
             for post in batch {
                 // At most one suggestion per post, and only for posts and groups that were offered.
                 let Some(choice) = choices.posts.iter().find(|c| c.id == post.id) else {
                     continue;
                 };
+                if choice.action == "keep" {
+                    kept.push(post.id);
+                    continue;
+                }
                 let Some(name) = allowed.iter().find(|a| same(a, &choice.group)) else {
                     continue;
                 };
                 let already = groups
                     .iter()
                     .any(|g| g.path == *name && post.groups.contains(&g.id));
-                if already || choice.action == "keep" {
+                if already {
+                    kept.push(post.id);
                     continue;
                 }
                 let from = match (choice.action.as_str(), &post.groups[..]) {
@@ -412,6 +418,7 @@ impl Worker {
                 };
                 found += db.suggest(post.id, from, name)?;
             }
+            db.no_longer_new(&kept)?;
         }
         Ok(found)
     }
@@ -925,6 +932,28 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
         db.place(&[4], &[code], &[], true).unwrap();
         assert_eq!(db.apply(&[found[1].id]).unwrap(), 0);
         assert_eq!(db.post(4).unwrap().groups, [code]);
+    }
+
+    #[test]
+    fn new_posts_that_ai_looked_at_are_no_longer_new() {
+        // Post 1 stays, 2 moves, 3 is added to a second folder, and 4 gets no answer.
+        let script = r#"echo '{"structured_output":{"posts":[{"id":1,"action":"keep","group":""},{"id":2,"action":"move","group":"Code / Git"},{"id":3,"action":"add","group":"Food"}]}}'"#;
+        let (_, mut db, worker, _) = setup("ai-new", script);
+        let groups = db.groups(Section::Posts).unwrap();
+        let code = groups.iter().find(|g| g.name == "Code").unwrap().id;
+        db.create_group("Git", Some(code), Section::Posts).unwrap();
+        db.place(&[1, 2, 3, 4], &[code], &[], true).unwrap();
+        let sql = "UPDATE membership SET placed_by = 'new' WHERE post_id < 5";
+        db.conn.execute(sql, []).unwrap();
+        let posts = db.new_posts().unwrap();
+        assert_eq!(posts, [1, 2, 3, 4]);
+        let note = String::new();
+        worker.add(Job::Organise { posts, note }).unwrap();
+        assert_eq!(finish(&worker).organise_message, None);
+        assert_eq!(db.new_posts().unwrap(), [4]);
+        let ids: Vec<i64> = db.proposals().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(db.apply(&ids).unwrap(), 2);
+        assert_eq!(db.new_posts().unwrap(), [4]);
     }
 
     #[test]

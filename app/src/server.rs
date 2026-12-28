@@ -2,6 +2,7 @@ use crate::ai::{Job, PRESETS, Worker};
 use crate::db::{Db, Filter, Section};
 use crate::making::Unmade;
 use crate::runbooks::FULLER;
+use crate::tidy::Choices;
 use crate::{Result, config::Config};
 use serde::Deserialize;
 use serde_json::json;
@@ -112,6 +113,25 @@ struct Organise {
 enum Review {
     Apply { ids: Vec<i64> },
     Dismiss { ids: Vec<i64> },
+}
+
+#[derive(Deserialize)]
+struct Tidy {
+    #[serde(default)]
+    section: Section,
+    #[serde(flatten)]
+    action: TidyAction,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+enum TidyAction {
+    Start { note: String },
+    Continue,
+    Choose { choices: Choices },
+    Discard,
+    Restore,
+    Apply,
 }
 
 pub fn serve(config: Config) -> Result<()> {
@@ -285,7 +305,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 |r| r.get(0),
             )?;
             ok(
-                json!({"total": total, "unsorted": unsorted, "groups": db.groups(Section::Posts)?, "undo": db.undo_label()?}),
+                json!({"total": total, "unsorted": unsorted, "groups": db.groups(Section::Posts)?, "undo": db.undo_label()?, "new": db.new_posts()?}),
             )
         }
         ("GET", path) if path.starts_with("/api/post/") => {
@@ -315,9 +335,19 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         }
         ("GET", "/api/ai") => {
             let presets: Vec<&str> = PRESETS.iter().map(|(name, _)| *name).collect();
+            // Only what the sidebar says about each plan; the review asks for the rest.
+            let plan = |section| -> Result<serde_json::Value> {
+                let stored = db.tidy_plan(section)?;
+                Ok(stored.map_or(
+                    json!(null),
+                    |s| json!({"state": s.state, "reason": s.reason}),
+                ))
+            };
+            let plans =
+                json!({"posts": plan(Section::Posts)?, "runbooks": plan(Section::Runbooks)?});
             ok(
                 json!({"status": worker.status(), "making": worker.maker.status(),
-                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "proposals": db.proposals()?,
+                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "proposals": db.proposals()?, "plans": plans,
                        "presets": presets}),
             )
         }
@@ -416,6 +446,37 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("POST", "/api/organise") => {
             let Organise { posts, note } = serde_json::from_str(request.body)?;
             worker.add(Job::Organise { posts, note })?;
+            ok(json!({}))
+        }
+        ("GET", "/api/tidy") => {
+            let section: Section = match value("section").as_str() {
+                "runbooks" => Section::Runbooks,
+                _ => Section::Posts,
+            };
+            ok(match value("part").as_str() {
+                "size" => serde_json::to_value(db.tidy_size(section)?)?,
+                _ => serde_json::to_value(db.tidy_view(section)?)?,
+            })
+        }
+        ("POST", "/api/tidy") => {
+            let Tidy { section, action } = serde_json::from_str(request.body)?;
+            match action {
+                TidyAction::Start { note } => worker.add(Job::Tidy {
+                    section,
+                    note: Some(note),
+                })?,
+                TidyAction::Continue => worker.add(Job::Tidy {
+                    section,
+                    note: None,
+                })?,
+                TidyAction::Choose { choices } => {
+                    db.choose(section, &choices)?;
+                    return ok(serde_json::to_value(db.tidy_view(section)?)?);
+                }
+                TidyAction::Discard => db.discard_plan(section)?,
+                TidyAction::Restore => db.restore_plan(section)?,
+                TidyAction::Apply => db.tidy(section)?,
+            }
             ok(json!({}))
         }
         ("POST", "/api/stop") => {
@@ -587,6 +648,74 @@ mod tests {
         assert_eq!(db.groups(Section::Posts).unwrap().len(), 1);
         assert_eq!(db.posts(&Filter::default()).unwrap().len(), 1);
         assert!(most_bytes("/api/import") > 50_000_000 && most_bytes("/api/groups") == 1_000_000);
+    }
+
+    #[test]
+    fn a_plan_is_reviewed_chosen_from_and_applied() {
+        let dir = test_dir("server-tidy");
+        sample::write(&dir.join("export")).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        import::run(&mut db, &dir.join("export")).unwrap();
+        let worker = worker(&dir);
+        let ids: Vec<i64> = db
+            .groups(Section::Posts)
+            .unwrap()
+            .iter()
+            .map(|g| g.id)
+            .collect();
+        let homes: Vec<(i64, &str, &[&str])> =
+            ids.iter().map(|id| (*id, "life", &[][..])).collect();
+        let plan = crate::tidy::tests::plan(&[("life", "Life", "")], &homes);
+        db.save_plan(Section::Posts, "", &plan).unwrap();
+        db.plan_state(Section::Posts, crate::tidy::State::Ready, None)
+            .unwrap();
+        let mut send = |method: &str, url: &str, body: &str| {
+            let own = Some("http://127.0.0.1:8737");
+            let got = handle(&mut db, &worker, 8737, &request(method, url, own, body));
+            let body: serde_json::Value = serde_json::from_slice(&got.body).unwrap();
+            (got.status, body)
+        };
+        let state = json!({"state": "ready", "reason": null});
+        assert_eq!(
+            send("GET", "/api/ai", "").1["plans"],
+            json!({"posts": state, "runbooks": null})
+        );
+        assert_eq!(send("GET", "/api/tidy?part=size", "").1["folders"], 3);
+        let view = send("GET", "/api/tidy", "").1;
+        assert_eq!(
+            (
+                view["before"].as_array().unwrap().len(),
+                view["after"].as_array().unwrap().len()
+            ),
+            (3, 1)
+        );
+        assert_eq!(view["after"][0]["name"], "Life");
+        let choices = json!({"action": "choose", "choices": {"folders": [ids[0]], "names": {"life": "Living"}}});
+        let chosen = send("POST", "/api/tidy", &choices.to_string());
+        assert_eq!(
+            (chosen.0, chosen.1["after"].as_array().unwrap().len()),
+            (200, 2)
+        );
+        assert_eq!(
+            send("GET", "/api/tidy", "").1["choices"]["folders"],
+            json!([ids[0]])
+        );
+        for (action, status) in [
+            ("discard", 200),
+            ("apply", 400),
+            ("restore", 200),
+            ("apply", 200),
+            ("apply", 400),
+        ] {
+            let body = json!({"action": action}).to_string();
+            assert_eq!(send("POST", "/api/tidy", &body).0, status, "{action}");
+        }
+        let groups = send("GET", "/api/groups", "").1;
+        assert_eq!(
+            (&groups["undo"], &groups["new"]),
+            (&json!("Tidied the folders of posts"), &json!([]))
+        );
+        assert_eq!(send("GET", "/api/tidy?section=runbooks", "").0, 400);
     }
 
     #[test]

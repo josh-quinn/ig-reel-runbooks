@@ -255,12 +255,20 @@ pub fn outcome(
             Some(((*folder, *post), key.as_str()))
         })
         .collect();
+    let looked_at: HashSet<(i64, i64)> = sorted
+        .iter()
+        .map(|(folder, post, _)| (*folder, *post))
+        .collect();
     let mut content: HashMap<&str, (BTreeSet<i64>, BTreeMap<i64, String>)> = HashMap::new();
     for (id, home) in &homes {
         content.entry(&home.to).or_default().0.insert(*id);
         for (post, by) in &now[id].posts {
             let (key, by) = match fits.get(&(*id, *post)) {
                 Some(key) => (*key, "ai"),
+                // AI looked at it and it fits here.
+                None if by == "new" && looked_at.contains(&(*id, *post)) => {
+                    (home.to.as_str(), "import")
+                }
                 None => (home.to.as_str(), by.as_str()),
             };
             let (from, posts) = content.entry(key).or_default();
@@ -601,6 +609,128 @@ impl Db {
             )?;
             Ok(((), write(tx, section, &outcome)?))
         })
+    }
+}
+
+/// A folder as the review draws it.
+#[derive(Debug, Serialize)]
+pub struct Row {
+    #[serde(flatten)]
+    pub folder: Folder,
+    /// Posts in it and in every folder inside it, each counted once.
+    pub count: usize,
+}
+
+/// A post that the plan sorts, whether or not the owner unticked it.
+#[derive(Debug, Serialize)]
+pub struct Moved {
+    pub folder: i64,
+    pub post: i64,
+    pub to: String,
+    pub by_owner: bool,
+    pub creator: String,
+    pub caption: String,
+}
+
+/// Everything the review shows.
+#[derive(Debug, Serialize)]
+pub struct View {
+    pub state: State,
+    pub reason: Option<String>,
+    pub choices: Choices,
+    pub before: Vec<Row>,
+    pub after: Vec<Row>,
+    /// For each existing folder its place in `after`.
+    pub homes: BTreeMap<i64, usize>,
+    pub sorted: Vec<Moved>,
+    pub misses: Vec<String>,
+}
+
+/// What a run would cover, for the owner to know before it starts.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Size {
+    pub folders: usize,
+    pub posts: usize,
+    pub at_most: usize,
+}
+
+fn rows(folders: Vec<Folder>) -> Vec<Row> {
+    let mut inside: Vec<HashSet<i64>> = vec![HashSet::new(); folders.len()];
+    for (at, folder) in folders.iter().enumerate() {
+        for holder in std::iter::successors(Some(at), |at| folders[*at].parent) {
+            inside[holder].extend(folder.posts.keys());
+        }
+    }
+    let counted = folders.into_iter().zip(inside);
+    counted
+        .map(|(folder, inside)| Row {
+            folder,
+            count: inside.len(),
+        })
+        .collect()
+}
+
+impl Db {
+    pub fn tidy_size(&self, section: Section) -> Result<Size> {
+        let now = present(&self.conn, section)?;
+        let posts: BTreeSet<&i64> = now.values().flat_map(|f| f.posts.keys()).collect();
+        Ok(Size {
+            folders: now.len(),
+            posts: posts.len(),
+            at_most: crate::planning::at_most(&now),
+        })
+    }
+
+    pub fn tidy_view(&self, section: Section) -> Result<View> {
+        let stored = self.tidy_plan(section)?.ok_or(NO_PLAN)?;
+        let plan = stored.plan.ok_or(NO_PLAN)?;
+        let now = present(&self.conn, section)?;
+        let Outcome { folders, homes } = outcome(&now, &plan, &stored.sorted, &stored.choices);
+        let misses = misses(&folders, &HashSet::new());
+        let same = outcome(&now, &Plan::default(), &[], &Choices::default());
+        let posts = self.posts(&db::Filter::default())?;
+        let posts: HashMap<i64, db::Post> = posts.into_iter().map(|p| (p.id, p)).collect();
+        let moved = |(folder, post, to): Sorted| {
+            let by = now.get(&folder)?.posts.get(&post)?;
+            let known = posts.get(&post)?;
+            Some(Moved {
+                folder,
+                post,
+                to: to?,
+                by_owner: by == "owner",
+                creator: known.creator.clone(),
+                caption: known.caption.clone(),
+            })
+        };
+        Ok(View {
+            state: stored.state,
+            reason: stored.reason,
+            choices: stored.choices,
+            before: rows(same.folders),
+            after: rows(folders),
+            homes,
+            sorted: stored.sorted.into_iter().filter_map(moved).collect(),
+            misses,
+        })
+    }
+
+    /// Puts a finished or failed plan aside, from where `restore_plan` brings it back.
+    pub fn discard_plan(&self, section: Section) -> Result<()> {
+        let sql = "UPDATE plans SET state = 'discarded' WHERE section = ? AND state IN ('ready', 'failed')";
+        match self.conn.execute(sql, [section.name()])? {
+            0 => Err(NO_PLAN.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn restore_plan(&self, section: Section) -> Result<()> {
+        // Only a failed one has a reason.
+        let sql = "UPDATE plans SET state = iif(reason IS NULL, 'ready', 'failed')
+                   WHERE section = ? AND state = 'discarded'";
+        match self.conn.execute(sql, [section.name()])? {
+            0 => Err(NO_PLAN.into()),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -1514,6 +1644,82 @@ pub(crate) mod tests {
             applied += 1;
         }
         assert!(applied > 100, "only {applied} plans were usable");
+    }
+
+    #[test]
+    fn a_plan_can_be_shown_put_aside_and_brought_back() {
+        let db = library(
+            "view",
+            &[("Code", &[1, 2]), ("Code / Old", &[2]), ("Food", &[3])],
+        );
+        add(&db, 2, 1, "owner");
+        assert!(db.tidy_view(Section::Posts).is_err());
+        assert_eq!(
+            db.tidy_size(Section::Posts).unwrap(),
+            Size {
+                folders: 3,
+                posts: 3,
+                at_most: 3
+            }
+        );
+        let all = plan(
+            &[
+                ("code", "Code", ""),
+                ("git", "Git", "code"),
+                ("food", "Food", ""),
+            ],
+            &[(1, "code", &["git"]), (2, "git", &[]), (3, "food", &[])],
+        );
+        db.save_plan(Section::Posts, "", &all).unwrap();
+        db.save_sorted(Section::Posts, &[to(1, 2, "git"), (1, 1, None)])
+            .unwrap();
+        assert!(
+            db.discard_plan(Section::Posts).is_err(),
+            "it is still running"
+        );
+        db.plan_state(Section::Posts, State::Ready, None).unwrap();
+        let view = db.tidy_view(Section::Posts).unwrap();
+        let rows = |rows: &[Row]| -> Vec<(String, usize)> {
+            rows.iter()
+                .map(|r| (r.folder.name.clone(), r.count))
+                .collect()
+        };
+        let named = |all: &[(&str, usize)]| -> Vec<(String, usize)> {
+            all.iter().map(|(n, c)| (n.to_string(), *c)).collect()
+        };
+        assert_eq!(
+            rows(&view.before),
+            named(&[("Code", 2), ("Old", 1), ("Food", 1)])
+        );
+        assert_eq!(
+            rows(&view.after),
+            named(&[("Code", 2), ("Git", 1), ("Food", 1)])
+        );
+        assert_eq!(view.homes, BTreeMap::from([(1, 0), (2, 1), (3, 2)]));
+        assert_eq!(view.sorted.len(), 1);
+        assert!(view.sorted[0].by_owner && view.sorted[0].to == "git");
+        assert_eq!(view.misses.len(), 3);
+
+        db.discard_plan(Section::Posts).unwrap();
+        assert_eq!(
+            db.tidy_plan(Section::Posts).unwrap().unwrap().state,
+            State::Discarded
+        );
+        db.restore_plan(Section::Posts).unwrap();
+        assert_eq!(
+            db.tidy_plan(Section::Posts).unwrap().unwrap().state,
+            State::Ready
+        );
+        assert!(db.restore_plan(Section::Posts).is_err());
+        db.plan_state(Section::Posts, State::Failed, Some("why"))
+            .unwrap();
+        db.discard_plan(Section::Posts).unwrap();
+        db.restore_plan(Section::Posts).unwrap();
+        let stored = db.tidy_plan(Section::Posts).unwrap().unwrap();
+        assert_eq!(
+            (stored.state, stored.reason.as_deref()),
+            (State::Failed, Some("why"))
+        );
     }
 
     #[test]

@@ -221,6 +221,9 @@ fn waiting(conn: &Connection) -> Result<Vec<Waiting>> {
 
 const UNDO_STEPS: i64 = 20;
 
+const LOOKED_AT: &str =
+    "UPDATE membership SET placed_by = 'import' WHERE post_id = ? AND placed_by = 'new'";
+
 pub fn group_rows(conn: &Connection) -> Result<Vec<GroupRow>> {
     let sql = "SELECT id, name, parent_id, icon, section FROM groups";
     rows(conn, sql, |r| {
@@ -760,6 +763,23 @@ impl Db {
         Ok(())
     }
 
+    /// New posts in folders that have folders inside them, where they wait to be sorted.
+    pub fn new_posts(&self) -> Result<Vec<i64>> {
+        let sql = "SELECT DISTINCT m.post_id FROM membership m JOIN groups g ON g.id = m.group_id
+                   WHERE m.placed_by = 'new' AND g.section = 'posts'
+                   AND m.post_id NOT IN (SELECT post_id FROM proposals)
+                   AND EXISTS (SELECT 1 FROM groups c WHERE c.parent_id = g.id) ORDER BY m.post_id";
+        rows(&self.conn, sql, |r| r.get(0))
+    }
+
+    /// AI or the owner looked at these posts and they stay where they are.
+    pub fn no_longer_new(&self, posts: &[i64]) -> Result<()> {
+        for post in posts {
+            self.conn.execute(LOOKED_AT, [post])?;
+        }
+        Ok(())
+    }
+
     /// The given posts without a suggestion waiting.
     pub fn open_to_suggestions(&self, ids: &[i64]) -> Result<Vec<Post>> {
         let closed: HashSet<i64> = waiting(&self.conn)?.iter().filter_map(|w| w.1).collect();
@@ -806,6 +826,11 @@ impl Db {
     pub fn dismiss(&mut self, ids: &[i64]) -> Result<()> {
         let tx = self.conn.transaction()?;
         for id in ids {
+            tx.execute(
+                "UPDATE membership SET placed_by = 'import' WHERE placed_by = 'new'
+                 AND post_id = (SELECT post_id FROM proposals WHERE id = ?)",
+                [id],
+            )?;
             tx.execute("DELETE FROM proposals WHERE id = ?", [id])?;
         }
         tx.commit()?;
@@ -835,6 +860,7 @@ impl Db {
                 if from.is_some() && tx.execute(sql, params![post, from])? == 0 {
                     continue;
                 }
+                tx.execute(LOOKED_AT, [post])?;
                 let into = folder_at(tx, &path)?;
                 let sql = "INSERT OR IGNORE INTO membership VALUES (?, ?, 'ai')";
                 changed += tx.execute(sql, [post, into])?;
