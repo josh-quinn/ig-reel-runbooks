@@ -936,7 +936,8 @@ mod tests {
             stream.set_read_timeout(Some(limit)).unwrap();
             write!(stream, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
         }
-        for stream in &mut streams {
+        // Like a browser, each one closes when it has its answer. That lets the next one in.
+        for mut stream in streams {
             let mut head = [0; 600];
             stream.read_exact(&mut head).unwrap();
             let head = String::from_utf8_lossy(&head).to_lowercase();
