@@ -36,7 +36,7 @@ Counts, dates and durations use tabular figures.
 
 ## 4. Component Stylings
 * **Corners:** 2px checks and tags, 4px buttons and rows, 8px pictures, inputs and dialogs, 12px floating bar.
-* **Header:** 56px high. Search 288 by 32, type filters 28 high, view switch and sort 32 high, one solid ink action.
+* **Header:** 56px high, with the 24px app icon before the name. Search 288 by 32, type filters 28 high, view switch and sort 32 high, one solid ink action.
 * **Buttons:** 28px high, 10px side padding, 15px icon with a 6px gap. Primary is solid ink; secondary is soft fill or none.
 * **Cards:** no box or border. A 3:4 picture, 8px gap, then creator and folder tag, then a one-line title.
 * **Selection:** 2px ink ring, 2px off the picture. Checks show on hover, on focus and while anything is selected.
