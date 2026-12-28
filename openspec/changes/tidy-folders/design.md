@@ -147,6 +147,15 @@ the middle puts it inside as before. "Move up" and "Move down" in the menu do th
 **One level for the first rows.** "All posts", "Unsorted" and "New folder" start where the names of top-level folders start, to the right of
 the column for arrows.
 
+**Top-level folders with folders inside hold no posts.** A number on such a folder that is larger than the sum of the folders under it
+hides posts that nobody finds. Claude is asked to plan a place for every post, and code makes sure: when a folder's posts would stay
+in such a folder, they are sorted among the folders inside it, without the choice to stay. Its collections stay linked to it, so new
+posts wait there with the button to sort them. Nothing stops the owner from placing a post there by hand. Folders on other levels
+keep the choice, because their loose posts are close to where people look. Alternative: a folder "Other" inside. Rejected as a
+catch-all.
+
+**The actions stand beside the number.** They took its place on hover and focus, so the selected folder lost its number after a click.
+
 ## Risks / Trade-offs
 
 - [A tidy tree is a matter of taste] → Everything can be unticked or renamed, the note steers the plan, and one Undo takes it back.

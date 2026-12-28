@@ -52,8 +52,29 @@ one before. The app SHALL check this itself and SHALL NOT show or apply a plan t
 - **THEN** the app asks once for a corrected plan, and if that also fails it says so and changes nothing
 
 #### Scenario: Post that fits none of the new folders
-- **WHEN** a split folder holds a post that fits none of the folders inside it
+- **WHEN** a split folder that is itself inside another holds a post that fits none of the folders inside it
 - **THEN** the post stays in the split folder itself
+
+### Requirement: Top-level folders hold folders
+A plan SHALL leave no post directly in a top-level folder that has folders inside it. Each of its posts SHALL go to one of the folders
+inside, the closest one when none fits well. A top-level folder without folders inside it, and folders on other levels, MAY hold posts.
+The review SHALL name each folder that still misses this, for example because the owner unticked a post.
+
+#### Scenario: Loose posts beside folders
+- **WHEN** the owner organizes the top-level folder Food, which holds 40 posts and the folder Drinks with 10
+- **THEN** the review shows all 50 posts in the folders inside Food and none in Food itself
+
+#### Scenario: Plan without places for the posts
+- **WHEN** the answer keeps the posts of Food in Food although it plans folders inside it
+- **THEN** each of those posts is sorted into one of the folders inside Food
+
+#### Scenario: Owner keeps a post back
+- **WHEN** the owner unticks one sorted post of Food
+- **THEN** the post stays in Food and the review says that Food still holds 1 post of its own
+
+#### Scenario: Folder on another level
+- **WHEN** the owner organizes Music, which is inside Culture
+- **THEN** posts that fit none of the folders inside Music stay in Music
 
 ### Requirement: A tree that is easy to follow
 The app SHALL ask for at most 12 top-level folders, at most three levels, no empty folder, no folder with fewer than 4 posts, one style

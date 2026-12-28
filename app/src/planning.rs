@@ -11,7 +11,7 @@ pub const BATCH: usize = 40;
 const HASHTAGS: usize = 8;
 const CAPTIONS: usize = 5;
 /// Shared by the folders of a plan for one folder.
-const ALL_CAPTIONS: usize = 80;
+const ALL_CAPTIONS: usize = 160;
 /// Above this many folders the request holds no captions.
 const MANY: usize = 300;
 
@@ -122,6 +122,8 @@ pub fn plan(
              At most {TOP_LEVEL} folders at the top level, at most {LEVELS} levels, at least {POSTS} posts in every \
              folder, counting those inside it. Short names in one style, in the language of the present ones. No \
              catch-all such as Misc or Other. Keep what is already clear, with its name.\n\
+             A folder at the top level that has folders inside it holds no posts of its own. So plan enough folders inside it \
+             that each of its posts has a place, and use `sort` for a present folder whose posts belong in several of them.\n\
              `to` is the key of the folder that takes the posts. Name every present folder exactly once, by its id. Use \
              `sort` only when the posts of one folder belong in different folders: each post then goes to the one of these \
              keys that it fits, and the rest to `to`. Otherwise leave `sort` empty.\n\
@@ -141,8 +143,14 @@ pub fn plan(
              `to` is the key of the folder that takes the posts. Name every present folder exactly once, by its id. Folder {id} \
              goes to `{HERE}`. Use `sort` when the posts of a folder belong in different folders, first of all for folder {id}: \
              each post then goes to the one of these keys that it fits, and the rest to `to`. Otherwise leave `sort` empty.\n\
+             {loose}\n\
              `owner_note` is what the owner asks for, and it comes before these rules.",
             inside = levels - 1,
+            loose = if levels == LEVELS {
+                "No post stays directly in the folder itself, so plan enough folders that each of its posts has a place."
+            } else {
+                "Posts about the folder's subject in general can stay directly in it."
+            },
         ),
     };
     let mut input = json!({
@@ -212,6 +220,8 @@ fn review(answer: &Value, now: &Folders, root: Option<Root>) -> (Option<Plan>, V
     if !faults.is_empty() {
         return (None, faults);
     }
+    let levels = root.map_or(LEVELS, |r| r.levels);
+    give_places(&mut plan, now, levels);
     // Which posts go where is not known yet. Spread over all folders they can go to, each of these exists in the check.
     let mut open: HashSet<&str> = HashSet::new();
     let mut spread: Vec<Sorted> = Vec::new();
@@ -227,8 +237,31 @@ fn review(answer: &Value, now: &Folders, root: Option<Root>) -> (Option<Plan>, V
         );
     }
     let tree = tidy::outcome(now, &plan, &spread, &Choices::default()).folders;
-    let misses = tidy::misses(&tree, &open, root.map_or(LEVELS, |r| r.levels));
+    let misses = tidy::misses(&tree, &open, levels);
     (Some(plan), misses)
+}
+
+/// Posts that would end up in a folder that holds only folders are sorted among the folders inside it.
+fn give_places(plan: &mut Plan, now: &Folders, levels: usize) {
+    let mut folders = std::mem::take(&mut plan.folders);
+    for home in folders.iter_mut().filter(|h| !now[&h.id].posts.is_empty()) {
+        let mut sort: Vec<String> = Vec::new();
+        for key in std::mem::take(&mut home.sort) {
+            let inside = plan.inside_instead(&key, levels);
+            let places = if inside.is_empty() { vec![key] } else { inside };
+            for place in places {
+                if !sort.contains(&place) {
+                    sort.push(place);
+                }
+            }
+        }
+        let inside = plan.inside_instead(&home.to, levels);
+        if !inside.iter().any(|key| sort.contains(key)) {
+            sort.extend(inside);
+        }
+        home.sort = sort;
+    }
+    plan.folders = folders;
 }
 
 /// The posts that the plan sorts one by one and that have no answer yet, as folder and post.
@@ -263,6 +296,7 @@ pub fn sort(
     batch: &[(i64, i64)],
     posts: &HashMap<i64, Post>,
     note: &str,
+    levels: usize,
 ) -> Result<Vec<Sorted>> {
     let path = |key: &str| {
         let find = |key: &str| plan.tree.iter().find(|p| p.key == key);
@@ -277,7 +311,7 @@ pub fn sort(
     let stay = |id: &i64| {
         plan.folders
             .iter()
-            .find(|h| h.id == *id)
+            .find(|h| h.id == *id && plan.inside_instead(&h.to, levels).is_empty())
             .map(|h| path(&h.to))
     };
     let choices: Vec<Value> = allowed
@@ -297,7 +331,8 @@ pub fn sort(
     let input = json!({
         "task": "Sort these posts. Each row has the `choices` with the same `from`. Its post stays in the folder `stay` unless it \
                  is clearly about the narrower subject of a folder in `to`: then answer with the key of that folder. Answer \
-                 null for a post that stays, for one about the subject of `stay` in general, and when in doubt.",
+                 null for a post that stays, for one about the subject of `stay` in general, and when in doubt. Where `stay` is \
+                 null no post can stay: answer with the key of the folder in `to` that fits best, also when none fits well.",
         "owner_note": note,
         "choices": choices,
         "posts": rows,
@@ -512,6 +547,68 @@ mod tests {
     }
 
     #[test]
+    fn a_top_level_folder_with_folders_inside_keeps_no_posts() {
+        // Claude leaves the posts of Food in Food, sends Recipes there too, and sorts Mixed into Food itself.
+        let now = Folders::from([
+            (1, filled("Food", 1..9)),
+            (2, folder("Soup", Some(1), &[(20, "import")])),
+            (3, filled("Recipes", 30..38)),
+            (4, filled("Mixed", 40..48)),
+            (5, folder("Empty", None, &[])),
+        ]);
+        let tree = json!([{"key": "food", "name": "Food", "parent": null}, {"key": "soup", "name": "Soup", "parent": "food"},
+                          {"key": "cake", "name": "Cakes", "parent": "food"}, {"key": "pie", "name": "Pies", "parent": "cake"},
+                          {"key": "sea", "name": "Sea", "parent": null}]);
+        let folders = json!([{"id": 1, "to": "food", "sort": []}, {"id": 2, "to": "soup", "sort": []},
+                             {"id": 3, "to": "food", "sort": ["cake"]}, {"id": 4, "to": "sea", "sort": ["food"]},
+                             {"id": 5, "to": "food", "sort": []}]);
+        let (asked, reply) = script(&[answer(tree, folders)]);
+        let made = plan(
+            &|input, _| reply(&asked, input),
+            &now,
+            &HashMap::new(),
+            "",
+            None,
+        )
+        .unwrap();
+        let sort: Vec<Vec<&str>> = made
+            .folders
+            .iter()
+            .map(|h| h.sort.iter().map(String::as_str).collect())
+            .collect();
+        let inside = vec!["soup", "cake", "pie"];
+        assert_eq!(sort, [inside.clone(), vec![], vec!["cake"], inside, vec![]]);
+        // For these posts staying is no choice.
+        let batch = [(1, 1), (4, 40)];
+        let (asked, reply) = script(&[json!({"posts": [{"row": 0, "to": "pie"}]})]);
+        let sorted = sort_in(&|input, _| reply(&asked, input), &made, &batch, LEVELS);
+        assert_eq!(sorted, [(1, 1, Some("pie".to_string())), (4, 40, None)]);
+        let stay = |from: i64| {
+            let choices = asked.borrow()[0]["choices"].clone();
+            let mut choices = choices.as_array().unwrap().iter();
+            choices.find(|c| c["from"] == from).unwrap()["stay"].clone()
+        };
+        assert_eq!((stay(1), stay(4)), (Value::Null, json!("Sea")));
+    }
+
+    #[test]
+    fn a_folder_inside_another_may_keep_posts() {
+        let now = Folders::from([(3, filled("Music", 1..21))]);
+        let tree = json!([{"key": "jazz", "name": "Jazz", "parent": null}]);
+        let folders = json!([{"id": 3, "to": "here", "sort": ["jazz"]}]);
+        let (asked, reply) = script(&[answer(tree, folders), json!({"posts": []})]);
+        let ask = |input: &Value, _| reply(&asked, input);
+        let root = Some(Root { id: 3, levels: 2 });
+        let made = plan(&ask, &now, &HashMap::new(), "", root).unwrap();
+        sort_in(&ask, &made, &[(3, 1)], 2);
+        assert_eq!(asked.borrow()[1]["choices"][0]["stay"], "Music");
+    }
+
+    fn sort_in(ask: Ask, plan: &Plan, batch: &[(i64, i64)], levels: usize) -> Vec<Sorted> {
+        sort(ask, plan, batch, &HashMap::new(), "", levels).unwrap()
+    }
+
+    #[test]
     fn a_wrong_plan_is_corrected_once_with_its_problems() {
         let now = Folders::from([(1, filled("Hikes", 0..4)), (2, filled("Walks", 4..8))]);
         let tree = json!([{"key": "out", "name": "Outdoors", "parent": null}]);
@@ -623,7 +720,15 @@ mod tests {
         let (asked, reply) = script(&[
             json!({"posts": [{"row": 0, "to": "git"}, {"row": 1, "to": "sea"}, {"row": 2, "to": null}, {"row": 3, "to": "sea"}, {"row": 9, "to": "git"}]}),
         ]);
-        let sorted = sort(&|input, _| reply(&asked, input), &split, &all, &posts, "").unwrap();
+        let sorted = sort(
+            &|input, _| reply(&asked, input),
+            &split,
+            &all,
+            &posts,
+            "",
+            2,
+        )
+        .unwrap();
         let key = |key: &str| Some(key.to_string());
         assert_eq!(
             sorted,
@@ -651,7 +756,7 @@ mod tests {
         );
         // Where a post stays when it fits none of them. Without it everything goes to the closest one.
         assert_eq!(of_code["stay"], "Code");
-        assert!(sort(&|_, _| Ok(Value::Null), &split, &all, &posts, "").is_err());
+        assert!(sort(&|_, _| Ok(Value::Null), &split, &all, &posts, "", 2).is_err());
     }
 
     #[test]

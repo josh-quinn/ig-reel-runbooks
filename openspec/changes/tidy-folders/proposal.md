@@ -24,6 +24,8 @@ owner has to approve hundreds of single moves to get there.
 - "Organize folder" in the menu of a folder does the same for what is in that one folder, and leaves everything else alone.
 - Folders can be dragged into any order, at every level. Until then they stay in alphabetical order.
 - "All posts" and "Unsorted" sit on the same level as the top-level folders.
+- A top-level folder that has folders inside it holds no posts of its own after a tidy: each goes to one of the folders inside.
+- The number of posts stays visible while a folder is selected, with the button for its actions beside it.
 
 ## Capabilities
 

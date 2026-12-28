@@ -114,11 +114,11 @@ nav { grid-area: nav; display: flex; flex-direction: column; min-height: 0; }
 #groups .twist { flex: none; justify-content: center; width: 24px; height: 24px; margin-right: 1px; padding: 0; }
 #groups .twist svg { width: 14px; height: 14px; transition: transform 0.15s; }
 .twist[aria-expanded="true"] svg { transform: rotate(90deg); }
-/* The actions take the place of the count while the pointer or the keyboard is on the row. */
-#groups .more { position: absolute; right: 4px; justify-content: center; width: 24px; height: 24px; padding: 0; opacity: 0; }
+/* The actions appear left of the count while the pointer or the keyboard is on the row, and the name makes room. */
+#groups .more { position: absolute; right: calc(14px + var(--digits) * 1ch); justify-content: center; width: 24px; height: 24px; padding: 0; opacity: 0; }
 #groups .more:hover { background: var(--surface-high); color: var(--on-surface); }
-.folder:hover .more, .folder:focus-within .more { opacity: 1; }
-.folder:hover .count, .folder:focus-within .count { visibility: hidden; }
+#groups .folder:is(:hover, :focus-within) .more { opacity: 1; }
+.folder:hover .name, .folder:focus-within .name { margin-right: 26px; }
 .folder .rename { flex: 1; min-width: 0; height: 24px; margin: 0 -4px 0 -5px; padding: 0 4px; border-radius: 4px; background: var(--background); font: 500 13px/18px var(--sans); color: var(--on-surface); }
 .folder .rename:focus-visible { outline-offset: -2px; }
 .folder.dragging { opacity: 0.4; }

@@ -131,6 +131,19 @@ impl Plan {
     fn is_root(&self, key: &str) -> bool {
         self.within.is_some() && key == HERE
     }
+
+    /// The folders inside a top-level folder, by key: such a folder holds no posts itself. Nothing for a folder that may hold
+    /// posts. `levels` is less than `LEVELS` in a plan for a folder that is itself inside another.
+    pub fn inside_instead(&self, key: &str, levels: usize) -> Vec<String> {
+        let parent = |key: &str| self.tree.iter().find(|p| p.key == key)?.parent.as_deref();
+        if levels < LEVELS || parent(key).is_some() {
+            return Vec::new();
+        }
+        let keys = self.tree.iter().map(|p| p.key.as_str());
+        keys.filter(|k| std::iter::successors(parent(k), |k| parent(k)).any(|k| k == key))
+            .map(ToString::to_string)
+            .collect()
+    }
 }
 
 type Folders = BTreeMap<i64, Present>;
@@ -258,6 +271,13 @@ pub fn misses(folders: &[Folder], open: &HashSet<&str>, levels: usize) -> Vec<St
                 1 => format!("{name} has 1 post, fewer than {POSTS}."),
                 _ => format!("{name} has {count} posts, fewer than {POSTS}."),
             });
+        }
+        let holds = |f: &Folder| f.parent == Some(at) && f.key.is_some();
+        let open = folder.key.as_deref().is_some_and(|k| open.contains(k));
+        let own = folder.posts.len();
+        if levels == LEVELS && level == 1 && own > 0 && !open && folders.iter().any(holds) {
+            let posts = if own == 1 { "post" } else { "posts" };
+            found.push(format!("{name} still holds {own} {posts} of its own."));
         }
         if CATCH_ALL.contains(&name.to_lowercase().as_str()) {
             found.push(format!("{name} says nothing about what is in it."));
@@ -1870,7 +1890,9 @@ pub(crate) mod tests {
         assert_eq!(view.homes, BTreeMap::from([(1, 0), (2, 1), (3, 2)]));
         assert_eq!(view.sorted.len(), 1);
         assert!(view.sorted[0].by_owner && view.sorted[0].to == "git");
-        assert_eq!(view.misses.len(), 3);
+        assert_eq!(view.misses.len(), 4);
+        let loose = "Code still holds 1 post of its own.";
+        assert!(view.misses.iter().any(|m| m == loose));
 
         db.discard_plan(Section::Posts).unwrap();
         assert_eq!(

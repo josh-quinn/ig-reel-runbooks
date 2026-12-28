@@ -15,6 +15,10 @@ undoable.
 - **WHEN** AI suggests a folder for 80 unsorted posts
 - **THEN** the review groups them by folder, and a whole group can be unticked at once
 
+#### Scenario: Top-level folder with folders inside
+- **WHEN** AI files posts and the top-level folder Food has folders inside it
+- **THEN** it suggests those folders and never Food itself, and a new post in Food for which it suggests nothing goes on waiting to be sorted
+
 ### Requirement: Do not pay twice
 A run that files posts SHALL skip posts with a suggestion waiting, and posts that AI already checked and left where they are, unless the
 owner asks to check those again. Results SHALL be stored after every batch, so a stopped run resumes with the posts that are left.

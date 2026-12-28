@@ -10,11 +10,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - New posts of a folder that has folders inside it are counted, with a button to sort them.
 - The app has its own icon, in the browser tab and in the header.
 ### Changed
+- A tidy leaves no post directly in a top-level folder that has folders inside it, and AI files no post there.
 - "Tidy folders" replaces "Organise with AI". Suggestions for single posts are grouped by folder, and no review opens by itself.
 - An import files only posts without a folder. A filed post that joins another collection stays where it is. See ADR 0011.
 - AI also suggests folders for posts that you placed by hand, and only folders that exist.
 - "All posts" and "Unsorted" are on the same level as the top-level folders.
 ### Fixed
+- The number of posts of a selected folder stays visible, and the "..." button beside it can be seen.
 - An error from Claude stays in the sidebar with a way to continue, instead of disappearing.
 - A collection renamed on Instagram no longer comes back as a second folder when Instagram's own export is imported.
 - Importing posts or filing new runbooks no longer clears the list of changes that Undo can take back.
