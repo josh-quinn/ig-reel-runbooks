@@ -22,6 +22,34 @@ folders that their collections fed before that change.
 - **WHEN** an import made a folder for a new collection and the owner then undoes an older change
 - **THEN** that folder and its posts are still there
 
+### Requirement: Folders in any order
+The owner SHALL be able to drag a folder above or below any other folder, on the same level or another one, and SHALL be able to do the same from
+the folder's menu without dragging. The order SHALL be kept, SHALL survive imports and restarts, and SHALL be undoable. A level that the
+owner never ordered SHALL stay in alphabetical order. The target SHALL show where the folder will land before the drop.
+
+#### Scenario: Drag to the top
+- **WHEN** the owner drags Travel above Art, the first folder
+- **THEN** Travel is first, the others keep their order, and it is still first after a restart
+
+#### Scenario: Drag to another level
+- **WHEN** the owner drags France, which is inside Travel, between Art and Food
+- **THEN** France is a top-level folder between them
+
+#### Scenario: New folder on an ordered level
+- **WHEN** an import makes a new folder on a level that the owner ordered
+- **THEN** it comes last and the order of the others does not change
+
+#### Scenario: By keyboard
+- **WHEN** the owner opens the menu of a folder and chooses "Move up"
+- **THEN** the folder changes places with the one above it
+
+### Requirement: First rows on one level
+"All posts" and "Unsorted" SHALL be on the same visual level as the top-level folders.
+
+#### Scenario: Look at the sidebar
+- **WHEN** the owner looks at the sidebar
+- **THEN** the icons and names of "All posts", "Unsorted" and every top-level folder start at the same distance from the edge
+
 ## MODIFIED Requirements
 
 ### Requirement: Imports follow the tree

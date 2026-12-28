@@ -22,6 +22,27 @@ folders inside others, merge, rename and remove them, and sort the posts of one 
 - **WHEN** a small folder holds posts that belong to different folders elsewhere
 - **THEN** a plan can sort each of them into the folder it fits and remove the emptied one
 
+### Requirement: Organize one folder
+The menu of a folder SHALL offer "Organize folder", which plans only what is in that folder: its own posts and the folders inside it. The
+folder SHALL keep its name and place, and everything outside it SHALL stay as it is. The plan SHALL be reviewed, applied and undone like
+one for all folders.
+
+#### Scenario: Large folder
+- **WHEN** the owner chooses "Organize folder" on Food, which holds 160 posts and no folders
+- **THEN** the review shows Food with the new folders inside it, and no other folder
+
+#### Scenario: Everything else stays
+- **WHEN** the owner applies a plan for Food
+- **THEN** all folders outside Food have the same names, places, order and posts as before
+
+#### Scenario: Too little to organize
+- **WHEN** the folder holds no folders and too few posts for two folders
+- **THEN** the app says so and asks Claude nothing
+
+#### Scenario: Folder deleted while its plan waits
+- **WHEN** the owner deletes the folder that a waiting plan is about
+- **THEN** the sidebar says that the folder is gone and offers to discard the plan
+
 ### Requirement: Nothing gets lost
 A plan SHALL give every existing folder exactly one new home, and every post SHALL be in at least one folder afterwards if it was in
 one before. The app SHALL check this itself and SHALL NOT show or apply a plan that fails.

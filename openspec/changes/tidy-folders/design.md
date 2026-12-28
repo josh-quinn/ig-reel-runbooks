@@ -133,6 +133,20 @@ opens a folder down to the sorted posts. Choosing a folder in one tree marks its
 **Wording.** The button becomes "Tidy folders". Its dialog offers "Tidy all folders" and "File unsorted posts" (or the selected ones),
 with one field for a note. Steps read "Reading your folders", "Planning the new folders", "Sorting posts, 2 of 5" and "Ready to review".
 
+**Organizing one folder is a plan with a root.** It uses the same table, review, choices and Undo, with the folder it is about stored
+beside the plan. Claude gets only that folder and those inside it, with more captions than usual, and answers with what should be inside.
+The folder itself keeps its name, place and id. Folders outside are not in the plan, so the function that computes the new tree leaves
+them as they are. A section still has one plan at a time: starting another says that it replaces the waiting one. Alternative: a plan
+per folder. Rejected because two plans that touch the same folder would need rules for which one wins.
+
+**The order is a number beside the folder, empty until the owner drags.** Folders with a number come first, in that order, then the others by
+name. Dragging numbers all folders on that level. A folder that goes to another level any other way loses its number and joins the end.
+A tidy keeps the numbers of folders that stay on their level. The upper and lower quarter of a row place a folder above or below it,
+the middle puts it inside as before. "Move up" and "Move down" in the menu do the same without dragging (WCAG 2.5.7).
+
+**One level for the first rows.** "All posts", "Unsorted" and "New folder" start where the names of top-level folders start, to the right of
+the column for arrows.
+
 ## Risks / Trade-offs
 
 - [A tidy tree is a matter of taste] → Everything can be unticked or renamed, the note steers the plan, and one Undo takes it back.
@@ -146,5 +160,6 @@ with one field for a note. Steps read "Reading your folders", "Planning the new 
 
 ## Migration Plan
 
-Version 4 of the app's tables adds `plans` and drops waiting folder merges, after the usual backup. An older app refuses the newer
+Version 4 of the app's tables adds `plans` and drops waiting folder merges, version 5 adds the order of folders and the folder a plan is
+about, after the usual backup. An older app refuses the newer
 database, so going back means restoring that backup. The first tidy is tried on a copy of the owner's library.

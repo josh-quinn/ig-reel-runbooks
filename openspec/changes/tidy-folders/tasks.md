@@ -46,3 +46,11 @@ Each group ends in a working app, with `make check` passing and its own commits.
 - [x] 6.1 Tidy a copy of the owner's library with the real Claude, after the owner's yes; report folders before and after, requests and misplaced posts in a sample of 50, without names of folders in the repository
 - [x] 6.2 On that copy import a newer export in both formats and undo; compare the number of posts and folders with what is expected
 - [x] 6.3 Repeat the audit in design.md on the finished screens; no finding of severity 3 or higher is left
+
+## 7. After the owner's first look
+
+- [ ] 7.1 Put "All posts" and "Unsorted" on the level of the top-level folders; measure in the browser
+- [ ] 7.2 Store an order as version 5; tests for the upgrade, moving within and between levels, imports, a tidy, older undo steps and Undo
+- [ ] 7.3 Drag above and below in the sidebar, "Move up" and "Move down" in the menu; check both in the browser
+- [ ] 7.4 Plan, check, apply and undo one folder; tests that nothing outside it changes, also when it is nested, unticked or gone
+- [ ] 7.5 "Organize folder" in the menu with its dialog, sidebar row and review; check a whole run in the browser

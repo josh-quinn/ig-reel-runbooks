@@ -21,6 +21,9 @@ owner has to approve hundreds of single moves to get there.
 - New posts of a collection whose folder was split wait in that folder, with a count and a button to sort them.
 - Sorting unsorted or selected posts into existing folders stays, as its own choice.
 - It works for the folders of posts and those of runbooks.
+- "Organize folder" in the menu of a folder does the same for what is in that one folder, and leaves everything else alone.
+- Folders can be dragged into any order, at every level. Until then they stay in alphabetical order.
+- "All posts" and "Unsorted" sit on the same level as the top-level folders.
 
 ## Capabilities
 
@@ -31,7 +34,7 @@ owner has to approve hundreds of single moves to get there.
 ### Modified Capabilities
 
 - `post-grouping`: AI may move posts placed by hand; folder merges move from single suggestions to the plan
-- `folder-tree`: undo survives an import and stays visible
+- `folder-tree`: undo survives an import and stays visible; folders have an order of the owner's choice
 - `post-library`: which posts an import files, and how it recognises a renamed collection
 - `collection-updates`: a post that already has a folder stays there when it joins another collection
 
@@ -40,8 +43,8 @@ These four come from changes that are not archived yet: `add-saved-organiser`, `
 
 ## Impact
 
-- `app/src/ai.rs`, `db.rs`, `import.rs`, `runbooks.rs`, `server.rs`; `app/web/` (dialog, review, sidebar); one new table, so version 4
-  of the app's tables.
+- `app/src/ai.rs`, `db.rs`, `import.rs`, `runbooks.rs`, `server.rs`; `app/web/` (dialog, review, sidebar); one new table and two new
+  columns, so versions 4 and 5 of the app's tables.
 - The export format, the update program and its request do not change. No new dependency.
 - Tasks 3.1 to 3.4 of `add-folders-and-runbooks` (cheaper models) are independent and stay open there.
 - ADR 11 records that Instagram decides which posts come in and the app decides where they live.
