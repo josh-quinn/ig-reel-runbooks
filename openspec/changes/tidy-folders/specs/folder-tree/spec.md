@@ -50,6 +50,14 @@ owner never ordered SHALL stay in alphabetical order. The target SHALL show wher
 - **WHEN** the owner looks at the sidebar
 - **THEN** the icons and names of "All posts", "Unsorted" and every top-level folder start at the same distance from the edge
 
+### Requirement: Number of posts always visible
+The number of posts of a folder SHALL stay visible while the folder is selected, focused or under the pointer. The button for its actions
+SHALL appear beside the number and SHALL NOT cover it.
+
+#### Scenario: Select a folder
+- **WHEN** the owner clicks a folder and moves the pointer away
+- **THEN** its number of posts is visible
+
 ## MODIFIED Requirements
 
 ### Requirement: Imports follow the tree
