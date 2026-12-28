@@ -64,6 +64,9 @@ CREATE TABLE plans (
   sorted TEXT NOT NULL DEFAULT '[]', choices TEXT NOT NULL DEFAULT '{}');
 ";
 
+/// New in version 5: an order of folders (see `SCHEMA`), and plans for what is inside one folder.
+const WITHIN: &str = "ALTER TABLE plans ADD COLUMN within INTEGER;";
+
 /// How each table of the app's former own database, attached as `old`, is copied. Undo history stays behind.
 const MOVE: [(&str, &str); 9] = [
     ("posts", "SELECT * FROM old.posts"),
@@ -1038,6 +1041,7 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     }
     if from < 5 {
         tx.execute_batch("ALTER TABLE groups ADD COLUMN position INTEGER")?;
+        tx.execute_batch(WITHIN)?;
     }
     tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
     tx.commit()?;
@@ -1055,6 +1059,7 @@ fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(UPDATES)?;
         tx.execute_batch(PLANS)?;
+        tx.execute_batch(WITHIN)?;
         tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
         if old.is_some() {
             copy(&tx)?;

@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::db::Post;
-use crate::tidy::{self, Choices, LEVELS, POSTS, Plan, Present, Sorted, TOP_LEVEL};
+use crate::tidy::{self, Choices, HERE, LEVELS, POSTS, Plan, Planned, Present, Sorted, TOP_LEVEL};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const BATCH: usize = 40;
 const HASHTAGS: usize = 8;
 const CAPTIONS: usize = 5;
+/// Shared by the folders of a plan for one folder.
+const ALL_CAPTIONS: usize = 80;
 /// Above this many folders the request holds no captions.
 const MANY: usize = 300;
 
@@ -17,8 +19,23 @@ const MANY: usize = 300;
 pub type Ask<'a> = &'a dyn Fn(&Value, Value) -> Result<Value>;
 type Folders = BTreeMap<i64, Present>;
 
-/// What the plan is made from: each folder with its numbers, its most common hashtags and a few captions.
-pub fn describe(now: &Folders, posts: &HashMap<i64, Post>) -> Vec<Value> {
+/// The one folder that a plan is about, and how many levels it can have with itself as the first.
+#[derive(Clone, Copy)]
+pub struct Root {
+    pub id: i64,
+    pub levels: usize,
+}
+
+/// What the plan is made from: each folder with its numbers, its most common hashtags and a few captions. There are more of
+/// both when it is about one folder, because then they are all that says which topics it holds.
+pub fn describe(now: &Folders, posts: &HashMap<i64, Post>, root: Option<Root>) -> Vec<Value> {
+    let (hashtags, most) = match root {
+        Some(_) => (
+            4 * HASHTAGS,
+            (ALL_CAPTIONS / now.len().max(1)).max(CAPTIONS),
+        ),
+        None => (HASHTAGS, CAPTIONS),
+    };
     let path = |id: i64| {
         let up = std::iter::successors(Some(id), |id| now.get(id)?.parent);
         let mut names: Vec<&str> = up
@@ -54,14 +71,14 @@ pub fn describe(now: &Folders, posts: &HashMap<i64, Post>) -> Vec<Value> {
             }
             let mut tags: Vec<(String, usize)> = counts.into_iter().collect();
             tags.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            let tags: Vec<String> = tags.into_iter().take(HASHTAGS).map(|t| t.0).collect();
+            let tags: Vec<String> = tags.into_iter().take(hashtags).map(|t| t.0).collect();
             let by_owner = folder.posts.values().filter(|by| *by == "owner").count();
             let mut row = json!({"id": id, "path": path(*id), "posts": folder.posts.len(),
                                  "placed_by_owner": by_owner, "hashtags": tags});
             if now.len() <= MANY {
                 // The owner's own placements say best what a folder is for.
-                let mut captions = spread(own, CAPTIONS);
-                let room = CAPTIONS - captions.len();
+                let mut captions = spread(own, most);
+                let room = most - captions.len();
                 captions.extend(spread(others, room));
                 row["captions"] = captions.into();
             }
@@ -88,9 +105,15 @@ pub fn at_most(now: &Folders) -> usize {
 }
 
 /// Asks for a plan, and once more when it has faults or is hard to follow. A plan with faults is never returned.
-pub fn plan(ask: Ask, now: &Folders, posts: &HashMap<i64, Post>, note: &str) -> Result<Plan> {
-    let mut input = json!({
-        "task": format!(
+pub fn plan(
+    ask: Ask,
+    now: &Folders,
+    posts: &HashMap<i64, Post>,
+    note: &str,
+    root: Option<Root>,
+) -> Result<Plan> {
+    let task = match root {
+        None => format!(
             "Plan a tidier folder tree for this library, one that somebody new to it could follow. `folders` is the present \
              tree. Answer with `tree`, the folders as they should be, and `folders`, where each present folder goes.\n\
              Put related folders inside a broader one. Merge folders about the same thing. Combine small related folders \
@@ -104,8 +127,28 @@ pub fn plan(ask: Ask, now: &Folders, posts: &HashMap<i64, Post>, note: &str) -> 
              keys that it fits, and the rest to `to`. Otherwise leave `sort` empty.\n\
              `owner_note` is what the owner asks for, and it comes before these rules."
         ),
+        Some(Root { id, levels }) => format!(
+            "Organize what is in one folder of a library, so that somebody new to it finds things in it. `folders` holds that \
+             folder, with the id {id}, and the folders that are inside it now. Answer with `tree`, the folders that should be \
+             inside it, and `folders`, where each present folder goes.\n\
+             The folder itself keeps its name and place. It is not in `tree`, its key is `{HERE}`, and a folder of `tree` \
+             without a parent is directly inside it.\n\
+             Make a folder for each clearly different topic of {POSTS} posts or more. Merge folders about the same thing. \
+             Remove an empty folder by sending it to the closest one. At most {TOP_LEVEL} folders beside each other and at most \
+             {inside} level(s) of folders inside this one. Short names in one style, in the language of the present ones, that \
+             do not repeat the name of this folder. No catch-all such as Misc or Other. Keep what is already clear, with its \
+             name.\n\
+             `to` is the key of the folder that takes the posts. Name every present folder exactly once, by its id. Folder {id} \
+             goes to `{HERE}`. Use `sort` when the posts of a folder belong in different folders, first of all for folder {id}: \
+             each post then goes to the one of these keys that it fits, and the rest to `to`. Otherwise leave `sort` empty.\n\
+             `owner_note` is what the owner asks for, and it comes before these rules.",
+            inside = levels - 1,
+        ),
+    };
+    let mut input = json!({
+        "task": task,
         "owner_note": note,
-        "folders": describe(now, posts),
+        "folders": describe(now, posts, root),
     });
     let shape = json!({"type": "object", "required": ["tree", "folders"], "properties": {
         "tree": {"type": "array", "items": {"type": "object", "required": ["key", "name", "parent"], "properties": {
@@ -114,7 +157,7 @@ pub fn plan(ask: Ask, now: &Folders, posts: &HashMap<i64, Post>, note: &str) -> 
             "id": {"type": "integer"}, "to": {"type": "string"},
             "sort": {"type": "array", "items": {"type": "string"}}}}}}});
     let first = ask(&input, shape.clone())?;
-    let (usable, problems) = review(&first, now);
+    let (usable, problems) = review(&first, now, root);
     if problems.is_empty()
         && let Some(plan) = usable
     {
@@ -122,7 +165,7 @@ pub fn plan(ask: Ask, now: &Folders, posts: &HashMap<i64, Post>, note: &str) -> 
     }
     input["your_last_answer"] = first;
     input["problems_to_solve"] = problems.into();
-    let (corrected, problems) = review(&ask(&input, shape)?, now);
+    let (corrected, problems) = review(&ask(&input, shape)?, now, root);
     let why = || {
         format!(
             "Claude made no usable plan, so nothing changed. {}",
@@ -133,7 +176,7 @@ pub fn plan(ask: Ask, now: &Folders, posts: &HashMap<i64, Post>, note: &str) -> 
 }
 
 /// The plan, if it is usable, and everything that should be better about it.
-fn review(answer: &Value, now: &Folders) -> (Option<Plan>, Vec<String>) {
+fn review(answer: &Value, now: &Folders, root: Option<Root>) -> (Option<Plan>, Vec<String>) {
     let Ok(mut plan) = serde_json::from_value::<Plan>(answer.clone()) else {
         return (
             None,
@@ -142,6 +185,28 @@ fn review(answer: &Value, now: &Folders) -> (Option<Plan>, Vec<String>) {
     };
     for planned in &mut plan.tree {
         planned.parent = planned.parent.take().filter(|p| !p.is_empty());
+    }
+    if let Some(Root { id, .. }) = root {
+        // The folder itself is not for AI to change, whatever the answer says about it.
+        plan.within = Some(id);
+        plan.tree.retain(|p| p.key != HERE);
+        for planned in &mut plan.tree {
+            planned.parent.get_or_insert_with(|| HERE.into());
+        }
+        plan.tree.insert(
+            0,
+            Planned {
+                key: HERE.into(),
+                name: now[&id].name.clone(),
+                parent: None,
+            },
+        );
+        for home in &mut plan.folders {
+            home.sort.retain(|key| key != HERE);
+            if home.id == id {
+                home.to = HERE.into();
+            }
+        }
     }
     let faults = tidy::faults(&plan, &now.keys().copied().collect());
     if !faults.is_empty() {
@@ -162,7 +227,7 @@ fn review(answer: &Value, now: &Folders) -> (Option<Plan>, Vec<String>) {
         );
     }
     let tree = tidy::outcome(now, &plan, &spread, &Choices::default()).folders;
-    let misses = tidy::misses(&tree, &open);
+    let misses = tidy::misses(&tree, &open, root.map_or(LEVELS, |r| r.levels));
     (Some(plan), misses)
 }
 
@@ -341,7 +406,7 @@ mod tests {
             (1, folder("Outdoors", None, &[])),
             (2, folder("Sea", Some(1), &sea)),
         ]);
-        let found = describe(&now, &posts);
+        let found = describe(&now, &posts, None);
         assert_eq!(
             found[0],
             json!({"id": 1, "path": "Outdoors", "posts": 0, "placed_by_owner": 0, "hashtags": [], "captions": []})
@@ -377,10 +442,10 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            describe(&tree(300), &posts)[0]["captions"],
+            describe(&tree(300), &posts, None)[0]["captions"],
             json!(["A caption"])
         );
-        let large = &describe(&tree(301), &posts)[0];
+        let large = &describe(&tree(301), &posts, None)[0];
         assert_eq!(
             (large.get("captions"), &large["hashtags"]),
             (None, &json!(["surf"]))
@@ -400,6 +465,7 @@ mod tests {
             &now,
             &HashMap::new(),
             "keep it small",
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -413,6 +479,39 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_for_one_folder_leaves_the_folder_itself_alone() {
+        let now = Folders::from([
+            (3, filled("Food", 1..21)),
+            (4, folder("Soup", Some(3), &[(30, "import")])),
+        ]);
+        // It says what it should not: a new name for the folder, and that it goes into a folder inside itself.
+        let tree = json!([{"key": "here", "name": "Meals", "parent": null}, {"key": "cake", "name": "Cakes", "parent": null},
+                          {"key": "warm", "name": "Warm", "parent": "here"}]);
+        let folders = json!([{"id": 3, "to": "cake", "sort": ["here", "cake", "warm"]}, {"id": 4, "to": "warm", "sort": []}]);
+        let (asked, reply) = script(&[answer(tree, folders)]);
+        let root = Some(Root { id: 3, levels: 3 });
+        let posts: HashMap<i64, Post> = (1..21).map(|id| post(id, "A caption", "")).collect();
+        let made = plan(&|input, _| reply(&asked, input), &now, &posts, "", root).unwrap();
+        let mut expected = tidy::tests::plan(
+            &[
+                ("here", "Food", ""),
+                ("cake", "Cakes", "here"),
+                ("warm", "Warm", "here"),
+            ],
+            &[(3, "here", &["cake", "warm"]), (4, "warm", &[])],
+        );
+        expected.within = Some(3);
+        assert_eq!(made, expected);
+        let asked = asked.borrow();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0]["task"].as_str().unwrap().contains("the id 3"));
+        assert_eq!(
+            asked[0]["folders"][0]["captions"].as_array().unwrap().len(),
+            20
+        );
+    }
+
+    #[test]
     fn a_wrong_plan_is_corrected_once_with_its_problems() {
         let now = Folders::from([(1, filled("Hikes", 0..4)), (2, filled("Walks", 4..8))]);
         let tree = json!([{"key": "out", "name": "Outdoors", "parent": null}]);
@@ -422,7 +521,16 @@ mod tests {
             json!([{"id": 1, "to": "out", "sort": []}, {"id": 2, "to": "out", "sort": []}]),
         );
         let (asked, reply) = script(&[lost.clone(), good]);
-        assert!(plan(&|input, _| reply(&asked, input), &now, &HashMap::new(), "").is_ok());
+        assert!(
+            plan(
+                &|input, _| reply(&asked, input),
+                &now,
+                &HashMap::new(),
+                "",
+                None
+            )
+            .is_ok()
+        );
         assert_eq!(
             asked.borrow()[1]["problems_to_solve"],
             json!(["Folder 2 has no home."])
@@ -431,9 +539,15 @@ mod tests {
 
         for wrong in [lost.clone(), Value::Null] {
             let (asked, reply) = script(&[lost.clone(), wrong]);
-            let error = plan(&|input, _| reply(&asked, input), &now, &HashMap::new(), "")
-                .unwrap_err()
-                .to_string();
+            let error = plan(
+                &|input, _| reply(&asked, input),
+                &now,
+                &HashMap::new(),
+                "",
+                None,
+            )
+            .unwrap_err()
+            .to_string();
             assert!(
                 error.starts_with("Claude made no usable plan, so nothing changed."),
                 "{error}"
@@ -452,7 +566,14 @@ mod tests {
             )
         };
         let (asked, reply) = script(&[small("One"), small("Two")]);
-        let made = plan(&|input, _| reply(&asked, input), &now, &HashMap::new(), "").unwrap();
+        let made = plan(
+            &|input, _| reply(&asked, input),
+            &now,
+            &HashMap::new(),
+            "",
+            None,
+        )
+        .unwrap();
         assert_eq!(made.tree[0].name, "Two");
         assert_eq!(
             asked.borrow()[1]["problems_to_solve"],
@@ -462,9 +583,15 @@ mod tests {
         // A correction that is worse than the first answer is not used.
         let (asked, reply) = script(&[small("One"), Value::Null]);
         assert_eq!(
-            plan(&|input, _| reply(&asked, input), &now, &HashMap::new(), "")
-                .unwrap()
-                .tree[0]
+            plan(
+                &|input, _| reply(&asked, input),
+                &now,
+                &HashMap::new(),
+                "",
+                None
+            )
+            .unwrap()
+            .tree[0]
                 .name,
             "One"
         );

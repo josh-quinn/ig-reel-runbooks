@@ -1,4 +1,4 @@
-use crate::ai::{Job, PRESETS, Worker};
+use crate::ai::{Job, PRESETS, Run, Worker};
 use crate::db::{Db, Filter, Section};
 use crate::making::Unmade;
 use crate::runbooks::FULLER;
@@ -148,9 +148,16 @@ struct Tidy {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 enum TidyAction {
-    Start { note: String },
+    /// With `within` the plan is about what is in that folder.
+    Start {
+        note: String,
+        #[serde(default)]
+        within: Option<i64>,
+    },
     Continue,
-    Choose { choices: Choices },
+    Choose {
+        choices: Choices,
+    },
     Discard,
     Restore,
     Apply,
@@ -363,7 +370,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 let stored = db.tidy_plan(section)?;
                 Ok(stored.map_or(
                     json!(null),
-                    |s| json!({"state": s.state, "reason": s.reason}),
+                    |s| json!({"state": s.state, "reason": s.reason, "within": s.within}),
                 ))
             };
             let plans =
@@ -478,21 +485,26 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 _ => Section::Posts,
             };
             ok(match value("part").as_str() {
-                "size" => serde_json::to_value(db.tidy_size(section)?)?,
+                "size" => {
+                    let within = value("within").parse().ok();
+                    serde_json::to_value(db.tidy_size(section, within)?)?
+                }
                 _ => serde_json::to_value(db.tidy_view(section)?)?,
             })
         }
         ("POST", "/api/tidy") => {
             let Tidy { section, action } = serde_json::from_str(request.body)?;
             match action {
-                TidyAction::Start { note } => worker.add(Job::Tidy {
-                    section,
-                    note: Some(note),
-                })?,
-                TidyAction::Continue => worker.add(Job::Tidy {
-                    section,
-                    note: None,
-                })?,
+                TidyAction::Start { note, within } => {
+                    // Before the waiting plan is replaced.
+                    db.tidy_size(section, within)?;
+                    let run = Run::New { note, within };
+                    worker.add(Job::Tidy { section, run })?
+                }
+                TidyAction::Continue => {
+                    let run = Run::Continue;
+                    worker.add(Job::Tidy { section, run })?
+                }
                 TidyAction::Choose { choices } => {
                     db.choose(section, &choices)?;
                     return ok(serde_json::to_value(db.tidy_view(section)?)?);
@@ -705,7 +717,7 @@ mod tests {
             let body: serde_json::Value = serde_json::from_slice(&got.body).unwrap();
             (got.status, body)
         };
-        let state = json!({"state": "ready", "reason": null});
+        let state = json!({"state": "ready", "reason": null, "within": null});
         assert_eq!(
             send("GET", "/api/ai", "").1["plans"],
             json!({"posts": state, "runbooks": null})

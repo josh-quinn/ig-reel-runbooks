@@ -2,7 +2,7 @@
 
 use crate::db::{Post, Section};
 use crate::making::Maker;
-use crate::planning::{self, BATCH};
+use crate::planning::{self, BATCH, Root};
 use crate::tidy::{self, State as PlanState};
 use crate::{Result, config::Config, db::Db, runbooks::FULLER, updating::Updater};
 use serde::{Deserialize, Serialize};
@@ -55,11 +55,19 @@ pub enum Job {
         posts: Vec<i64>,
         note: String,
     },
-    /// Plans the folder tree of a section. Without a note it continues the plan that failed or was stopped.
+    /// Plans the folder tree of a section.
     Tidy {
         section: Section,
-        note: Option<String>,
+        run: Run,
     },
+}
+
+#[derive(Clone)]
+pub enum Run {
+    /// Replaces the plan of the section. With `within` the new one is about what is in that folder.
+    New { note: String, within: Option<i64> },
+    /// Goes on with the plan that failed or was stopped.
+    Continue,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -208,8 +216,8 @@ impl Worker {
                     Err(error) => Some(error.to_string()),
                 };
             }
-            Job::Tidy { section, note } => {
-                let done = self.tidy(db, config, section, note.as_deref());
+            Job::Tidy { section, run } => {
+                let done = self.tidy(db, config, section, run);
                 let stopped = self.state().stop;
                 let kept = match done {
                     Ok(()) => db.plan_state(section, PlanState::Ready, None),
@@ -232,15 +240,20 @@ impl Worker {
     }
 
     /// Everything is saved as soon as it is there, so a run that ends early continues with what is missing.
-    fn tidy(&self, db: &Db, config: &Config, section: Section, note: Option<&str>) -> Result<()> {
-        if let Some(note) = note {
-            db.start_plan(section, note)?;
+    fn tidy(&self, db: &Db, config: &Config, section: Section, run: Run) -> Result<()> {
+        if let Run::New { note, within } = run {
+            db.start_plan(section, &note, within)?;
         }
         db.plan_state(section, PlanState::Planning, None)?;
         let stored = db
             .tidy_plan(section)?
             .ok_or("There is no plan to continue.")?;
-        let now = tidy::present(&db.conn, section)?;
+        let all = tidy::present(&db.conn, section)?;
+        let root = stored.within.map(|id| Root {
+            id,
+            levels: tidy::levels(&all, stored.within),
+        });
+        let now = tidy::only(all, stored.within)?;
         if now.is_empty() {
             return Err("There are no folders to tidy.".into());
         }
@@ -249,7 +262,7 @@ impl Worker {
         let plan = match stored.plan {
             Some(plan) => plan,
             None => {
-                let plan = planning::plan(&ask, &now, &posts, &stored.note)?;
+                let plan = planning::plan(&ask, &now, &posts, &stored.note, root)?;
                 db.save_plan(section, &stored.note, &plan)?;
                 plan
             }
@@ -790,9 +803,12 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
     }
 
     fn tidy(worker: &Worker, note: Option<&str>) {
-        let note = note.map(ToString::to_string);
+        let run = note.map_or(Run::Continue, |note| Run::New {
+            note: note.into(),
+            within: None,
+        });
         let section = Section::Posts;
-        worker.add(Job::Tidy { section, note }).unwrap();
+        worker.add(Job::Tidy { section, run }).unwrap();
     }
 
     fn settled(db: &Db) -> crate::tidy::Stored {
@@ -817,7 +833,7 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
             worker
                 .add(Job::Tidy {
                     section: Section::Posts,
-                    note: None
+                    run: Run::Continue
                 })
                 .is_err()
         );
@@ -884,7 +900,7 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
     #[test]
     fn a_plan_that_was_running_when_the_app_closed_can_be_continued() {
         let (config, db, _worker, _) = large("tidy-closed", "");
-        db.start_plan(Section::Posts, "note").unwrap();
+        db.start_plan(Section::Posts, "note", None).unwrap();
         let worker = Worker::start(config).unwrap();
         let stored = settled(&db);
         assert_eq!(stored.state, PlanState::Failed);

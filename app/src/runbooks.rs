@@ -473,7 +473,7 @@ pub(crate) mod tests {
             (ids[2], "code", &[]),
             (ids[3], "work", &[]),
         ];
-        db.start_plan(Section::Runbooks, "").unwrap();
+        db.start_plan(Section::Runbooks, "", None).unwrap();
         let plan = crate::tidy::tests::plan(&tree_of, &homes);
         db.save_plan(Section::Runbooks, "", &plan).unwrap();
         db.plan_state(Section::Runbooks, crate::tidy::State::Ready, None)

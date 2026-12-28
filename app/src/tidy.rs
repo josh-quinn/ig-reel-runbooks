@@ -29,6 +29,9 @@ const CATCH_ALL: [&str; 10] = [
 pub struct Plan {
     pub tree: Vec<Planned>,
     pub folders: Vec<Home>,
+    /// The folder that the plan is about, when it is not the whole tree. It is `HERE` in the tree and holds all the others.
+    #[serde(skip)]
+    pub within: Option<i64>,
 }
 
 /// A folder as it should be. `key` and `parent` only connect the parts of one plan.
@@ -48,6 +51,9 @@ pub struct Home {
     #[serde(default)]
     pub sort: Vec<String>,
 }
+
+/// The key of the folder that a plan for one folder is about.
+pub const HERE: &str = "here";
 
 /// One sorted post: the folder it was in, the post, and the key it fits. `None` fits none of them.
 pub type Sorted = (i64, i64, Option<String>);
@@ -77,6 +83,7 @@ pub enum State {
 #[derive(Debug, Serialize)]
 pub struct Stored {
     pub state: State,
+    pub within: Option<i64>,
     pub note: String,
     /// Why it failed.
     pub reason: Option<String>,
@@ -86,7 +93,7 @@ pub struct Stored {
 }
 
 /// A folder of the library as it is now, with who placed each post.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Present {
     pub name: String,
     pub parent: Option<i64>,
@@ -119,6 +126,42 @@ pub struct Outcome {
     pub homes: BTreeMap<i64, usize>,
 }
 
+impl Plan {
+    /// Whether this is the folder that a plan for one folder is about.
+    fn is_root(&self, key: &str) -> bool {
+        self.within.is_some() && key == HERE
+    }
+}
+
+type Folders = BTreeMap<i64, Present>;
+
+/// A folder and those around it, from the inside out.
+fn around(now: &Folders, id: i64) -> impl Iterator<Item = i64> + '_ {
+    std::iter::successors(Some(id), |id| now.get(id)?.parent)
+}
+
+/// Only the folder `within` and those inside it, as if they were the whole tree.
+pub fn only(mut now: Folders, within: Option<i64>) -> Result<Folders> {
+    let Some(root) = within else {
+        return Ok(now);
+    };
+    let inside: BTreeSet<i64> = now
+        .keys()
+        .copied()
+        .filter(|id| around(&now, *id).any(|id| id == root))
+        .collect();
+    now.retain(|id, _| inside.contains(id));
+    now.get_mut(&root).ok_or(GONE)?.parent = None;
+    Ok(now)
+}
+
+/// How many levels a plan can have. One folder counts as the first, and can always have folders inside it.
+pub fn levels(now: &Folders, within: Option<i64>) -> usize {
+    within.map_or(LEVELS, |id| {
+        (LEVELS + 1).saturating_sub(around(now, id).count()).max(2)
+    })
+}
+
 /// What makes a plan unusable. `known` are the folders it has to cover.
 pub fn faults(plan: &Plan, known: &BTreeSet<i64>) -> Vec<String> {
     let mut found = Vec::new();
@@ -128,7 +171,7 @@ pub fn faults(plan: &Plan, known: &BTreeSet<i64>) -> Vec<String> {
         if parents.insert(key, parent.as_deref()).is_some() {
             found.push(format!("\"{key}\" is used twice."));
         }
-        if !fits_as_name(name) {
+        if !fits_as_name(name) && !plan.is_root(key) {
             found.push(format!(
                 "\"{key}\" needs a name of 1 to {NAME} characters without \"{}\".",
                 db::SEPARATOR
@@ -184,7 +227,7 @@ fn fits_as_name(name: &str) -> bool {
 }
 
 /// What makes a usable plan harder to follow. Folders in `open` still get posts.
-pub fn misses(folders: &[Folder], open: &HashSet<&str>) -> Vec<String> {
+pub fn misses(folders: &[Folder], open: &HashSet<&str>, levels: usize) -> Vec<String> {
     let mut found = Vec::new();
     let top = folders.iter().filter(|f| f.parent.is_none()).count();
     if top > TOP_LEVEL {
@@ -204,9 +247,9 @@ pub fn misses(folders: &[Folder], open: &HashSet<&str>) -> Vec<String> {
     // Folders that the plan leaves alone are the owner's own business.
     for (at, folder) in folders.iter().enumerate().filter(|(_, f)| f.key.is_some()) {
         let (name, level, count) = (&folder.name, up(at).count(), inside[at].len());
-        if level > LEVELS {
+        if level > levels {
             found.push(format!(
-                "{name} is on level {level}, below the {LEVELS} that are easy to follow."
+                "{name} is on level {level}, below the {levels} that are easy to follow."
             ));
         }
         if !unknown[at] && count < POSTS {
@@ -243,6 +286,11 @@ pub fn outcome(
         .folders
         .iter()
         .filter(|h| now.contains_key(&h.id) && !choices.folders.contains(&h.id))
+        .filter(|h| {
+            // One that was taken out of the planned folder since then stays where it is.
+            plan.within
+                .is_none_or(|root| around(now, h.id).any(|id| id == root))
+        })
         .map(|h| (h.id, h))
         .collect();
     let fits: HashMap<(i64, i64), &str> = sorted
@@ -297,8 +345,14 @@ pub fn outcome(
     for planned in plan.tree.iter().filter(|p| needed.contains(p.key.as_str())) {
         // The largest folder that goes there becomes it, so that links and open pages keep working.
         let becomes = homes.values().filter(|h| h.to == planned.key).map(|h| h.id);
-        let id =
-            becomes.max_by_key(|id| (holds_one_that_stays(*id), now[id].posts.len(), Reverse(*id)));
+        let id = becomes.max_by_key(|id| {
+            (
+                plan.within == Some(*id),
+                holds_one_that_stays(*id),
+                now[id].posts.len(),
+                Reverse(*id),
+            )
+        });
         let (from, posts) = content.remove(planned.key.as_str()).unwrap_or_default();
         let name = choices.names.get(&planned.key).unwrap_or(&planned.name);
         by_key.insert(&planned.key, folders.len());
@@ -337,6 +391,10 @@ pub fn outcome(
     }
     for folder in &mut folders {
         folder.parent = match (&folder.key, folder.id) {
+            (Some(key), _) if plan.is_root(key) => plan
+                .within
+                .and_then(|id| now.get(&id)?.parent)
+                .map(|parent| by_id[&parent]),
             (Some(key), _) => parents[key.as_str()].map(|parent| by_key[parent]),
             (None, Some(id)) => now[&id].parent.map(|parent| by_id[&parent]),
             (None, None) => None,
@@ -351,6 +409,8 @@ pub fn outcome(
         left.find_map(|i| {
             let there = |f: &Folder| {
                 f.key.is_none()
+                    && (f.id == plan.within
+                        || !plan.is_root(folders[i].key.as_deref().unwrap_or_default()))
                     && f.parent == folders[i].parent
                     && f.name.to_lowercase() == folders[i].name.to_lowercase()
             };
@@ -472,9 +532,11 @@ pub fn present(conn: &Connection, section: Section) -> Result<BTreeMap<i64, Pres
 }
 
 const NO_PLAN: &str = "There is no plan for these folders.";
+const GONE: &str = "The folder of this plan no longer exists.";
 
 fn stored(conn: &Connection, section: Section) -> Result<Option<Stored>> {
-    let sql = "SELECT state, note, reason, plan, sorted, choices FROM plans WHERE section = ?";
+    let sql =
+        "SELECT state, note, reason, plan, sorted, choices, within FROM plans WHERE section = ?";
     type Row = (
         String,
         String,
@@ -482,6 +544,7 @@ fn stored(conn: &Connection, section: Section) -> Result<Option<Stored>> {
         Option<String>,
         String,
         String,
+        Option<i64>,
     );
     let row: Option<Row> = conn
         .query_row(sql, [section.name()], |r| {
@@ -492,17 +555,23 @@ fn stored(conn: &Connection, section: Section) -> Result<Option<Stored>> {
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
             ))
         })
         .optional()?;
-    let Some((state, note, reason, plan, sorted, choices)) = row else {
+    let Some((state, note, reason, plan, sorted, choices, within)) = row else {
         return Ok(None);
     };
+    let mut plan: Option<Plan> = plan.map(|p| serde_json::from_str(&p)).transpose()?;
+    if let Some(plan) = &mut plan {
+        plan.within = within;
+    }
     Ok(Some(Stored {
         state: serde_json::from_value(state.into())?,
+        within,
         note,
         reason,
-        plan: plan.map(|p| serde_json::from_str(&p)).transpose()?,
+        plan,
         sorted: serde_json::from_str(&sorted)?,
         choices: serde_json::from_str(&choices)?,
     }))
@@ -512,6 +581,9 @@ fn planned(conn: &Connection, section: Section) -> Result<(State, Outcome)> {
     let stored = stored(conn, section)?.ok_or(NO_PLAN)?;
     let plan = stored.plan.ok_or(NO_PLAN)?;
     let now = present(conn, section)?;
+    if plan.within.is_some_and(|id| !now.contains_key(&id)) {
+        return Err(GONE.into());
+    }
     Ok((
         stored.state,
         outcome(&now, &plan, &stored.sorted, &stored.choices),
@@ -519,11 +591,12 @@ fn planned(conn: &Connection, section: Section) -> Result<(State, Outcome)> {
 }
 
 impl Db {
-    /// Starts over: the former plan of the section is gone.
-    pub fn start_plan(&self, section: Section, note: &str) -> Result<()> {
-        let sql = "INSERT OR REPLACE INTO plans (section, state, note) VALUES (?, ?, ?)";
+    /// Starts over: the former plan of the section is gone. With `within` it is about that one folder.
+    pub fn start_plan(&self, section: Section, note: &str, within: Option<i64>) -> Result<()> {
+        let sql = "INSERT OR REPLACE INTO plans (section, state, note, within) VALUES (?, ?, ?, ?)";
+        let state = State::Planning.name();
         self.conn
-            .execute(sql, [section.name(), State::Planning.name(), note])?;
+            .execute(sql, params![section.name(), state, note, within])?;
         Ok(())
     }
 
@@ -534,7 +607,7 @@ impl Db {
         if let [first, ..] = &faults(plan, &covered)[..] {
             return Err(first.clone().into());
         }
-        self.start_plan(section, note)?;
+        self.start_plan(section, note, plan.within)?;
         self.set_plan(section, "plan", &serde_json::to_string(plan)?)
     }
 
@@ -586,7 +659,11 @@ impl Db {
                 .get(&planned.key)
                 .unwrap_or(&planned.name)
                 .trim();
-            if !fits_as_name(name) {
+            if plan.is_root(&planned.key) {
+                if name != planned.name.trim() {
+                    return Err("Rename this folder in the sidebar.".into());
+                }
+            } else if !fits_as_name(name) {
                 return Err(format!(
                     "A folder needs a name of up to {NAME} characters, without \" / \"."
                 )
@@ -606,14 +683,18 @@ impl Db {
 
     /// Applies the plan as one change that can be undone, after a copy of the database.
     pub fn tidy(&mut self, section: Section) -> Result<()> {
-        if self
-            .tidy_plan(section)?
-            .is_none_or(|s| s.state != State::Ready)
-        {
+        let stored = self.tidy_plan(section)?.ok_or(NO_PLAN)?;
+        if stored.state != State::Ready {
             return Err(NO_PLAN.into());
         }
+        let label = match stored.within {
+            Some(id) => {
+                let now = present(&self.conn, section)?;
+                format!("Organized {}", now.get(&id).ok_or(GONE)?.name)
+            }
+            None => format!("Tidied the folders of {}", section.name()),
+        };
         db::back_up_before_tidy(&self.conn)?;
-        let label = format!("Tidied the folders of {}", section.name());
         self.edit_with(&label, Some(section), |tx| {
             let (state, outcome) = planned(tx, section)?;
             if state != State::Ready {
@@ -653,6 +734,8 @@ pub struct Moved {
 pub struct View {
     pub state: State,
     pub reason: Option<String>,
+    /// The folder that the plan is about, when it is not the whole tree.
+    pub within: Option<i64>,
     pub choices: Choices,
     pub before: Vec<Row>,
     pub after: Vec<Row>,
@@ -668,6 +751,8 @@ pub struct Size {
     pub folders: usize,
     pub posts: usize,
     pub at_most: usize,
+    /// Whether there is anything to make folders of.
+    pub enough: bool,
 }
 
 fn rows(folders: Vec<Folder>) -> Vec<Row> {
@@ -687,13 +772,14 @@ fn rows(folders: Vec<Folder>) -> Vec<Row> {
 }
 
 impl Db {
-    pub fn tidy_size(&self, section: Section) -> Result<Size> {
-        let now = present(&self.conn, section)?;
+    pub fn tidy_size(&self, section: Section, within: Option<i64>) -> Result<Size> {
+        let now = only(present(&self.conn, section)?, within)?;
         let posts: BTreeSet<&i64> = now.values().flat_map(|f| f.posts.keys()).collect();
         Ok(Size {
             folders: now.len(),
             posts: posts.len(),
             at_most: crate::planning::at_most(&now),
+            enough: now.len() > 1 || posts.len() >= 2 * POSTS,
         })
     }
 
@@ -716,8 +802,10 @@ impl Db {
         let stored = self.tidy_plan(section)?.ok_or(NO_PLAN)?;
         let plan = stored.plan.ok_or(NO_PLAN)?;
         let now = present(&self.conn, section)?;
+        let levels = levels(&now, plan.within);
+        let now = only(now, plan.within)?;
         let Outcome { folders, homes } = outcome(&now, &plan, &stored.sorted, &stored.choices);
-        let misses = misses(&folders, &HashSet::new());
+        let misses = misses(&folders, &HashSet::new(), levels);
         let same = outcome(&now, &Plan::default(), &[], &Choices::default());
         let posts = self.subjects(section)?;
         let moved = |(folder, post, to): Sorted| {
@@ -735,6 +823,7 @@ impl Db {
         Ok(View {
             state: stored.state,
             reason: stored.reason,
+            within: stored.within,
             choices: stored.choices,
             before: rows(same.folders),
             after: rows(folders),
@@ -899,6 +988,7 @@ pub(crate) mod tests {
         Plan {
             tree: tree.collect(),
             folders: folders.collect(),
+            within: None,
         }
     }
 
@@ -1081,12 +1171,12 @@ pub(crate) mod tests {
             folder("Three", Some(1), 0..4),
         ];
         let none = HashSet::new();
-        assert_eq!(misses(&folders, &none), Vec::<String>::new());
+        assert_eq!(misses(&folders, &none, LEVELS), Vec::<String>::new());
         folders.push(folder("Four", Some(2), 0..4));
         folders.push(folder("Small", None, 0..3));
         folders.push(folder("Empty", None, 0..0));
         folders.push(folder("Misc", None, 0..9));
-        let found = misses(&folders, &none);
+        let found = misses(&folders, &none, LEVELS);
         let expected = [
             "Four is on level 4, below the 3 that are easy to follow.",
             "Small has 3 posts, fewer than 4.",
@@ -1095,12 +1185,12 @@ pub(crate) mod tests {
         ];
         assert_eq!(found, expected);
         assert_eq!(
-            misses(&folders, &HashSet::from(["small", "empty"])).len(),
+            misses(&folders, &HashSet::from(["small", "empty"]), LEVELS).len(),
             2
         );
         folders.extend((0..9).map(|i| folder(&format!("Top {i}"), None, 0..4)));
         assert_eq!(
-            misses(&folders, &none)[0],
+            misses(&folders, &none, LEVELS)[0],
             "13 folders are at the top level, more than 12."
         );
     }
@@ -1584,7 +1674,7 @@ pub(crate) mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             ((state >> 33) % n as u64) as i64
         };
-        let mut applied = 0;
+        let (mut applied, mut single) = (0, 0);
         for round in 0..400 {
             let mut db = library("random", &[]);
             let mut made: Vec<i64> = Vec::new();
@@ -1611,8 +1701,14 @@ pub(crate) mod tests {
                 .execute_batch("INSERT INTO folders (name, group_id) SELECT name, id FROM groups;")
                 .unwrap();
             let keys: Vec<String> = (0..1 + below(6)).map(|k| format!("k{k}")).collect();
+            // Every second plan is about one folder.
+            let within = (round % 2 == 0)
+                .then(|| made.get(below(9) as usize).copied())
+                .flatten();
+            let whole = present(&db.conn, Section::Posts).unwrap();
+            let part = only(whole.clone(), within).unwrap();
             let mut any = |n: usize| keys[below(n as i64) as usize].clone();
-            let tree = (0..keys.len())
+            let mut tree: Vec<Planned> = (0..keys.len())
                 .map(|k| Planned {
                     key: keys[k].clone(),
                     name: ["A", "b", "C", "D"][any(keys.len()).as_bytes()[1] as usize % 4]
@@ -1620,15 +1716,33 @@ pub(crate) mod tests {
                     parent: (k > 0 && any(keys.len()) != "k0").then(|| any(k)),
                 })
                 .collect();
-            let folders = made
+            let mut folders: Vec<Home> = made
                 .iter()
+                .filter(|id| part.contains_key(id))
                 .map(|id| Home {
                     id: *id,
                     to: any(keys.len()),
                     sort: (0..id % 3).map(|_| any(keys.len())).collect(),
                 })
                 .collect();
-            let all = Plan { tree, folders };
+            if let Some(root) = within {
+                for planned in &mut tree {
+                    planned.parent.get_or_insert_with(|| HERE.into());
+                }
+                tree.push(Planned {
+                    key: HERE.into(),
+                    name: part[&root].name.clone(),
+                    parent: None,
+                });
+                for home in folders.iter_mut().filter(|h| h.id == root) {
+                    home.to = HERE.into();
+                }
+            }
+            let all = Plan {
+                tree,
+                folders,
+                within,
+            };
             if db.save_plan(Section::Posts, "", &all).is_err() {
                 continue;
             }
@@ -1650,10 +1764,33 @@ pub(crate) mod tests {
             db.choose(Section::Posts, &choices).unwrap();
             db.plan_state(Section::Posts, State::Ready, None).unwrap();
             let (old, expected) = (now(&db), shown(&db));
+            let view = db.tidy_view(Section::Posts).unwrap();
             db.tidy(Section::Posts)
                 .unwrap_or_else(|e| panic!("round {round}: {e}"));
-            assert_eq!(now(&db), expected, "round {round}");
             let after = present(&db.conn, Section::Posts).unwrap();
+            assert_eq!(now(&db), expected, "round {round}");
+            // The review of one folder shows what is in it afterwards.
+            let part = only(after.clone(), within).unwrap();
+            let made: Vec<_> = db.groups(Section::Posts).unwrap();
+            let made = made.iter().filter(|g| part.contains_key(&g.id));
+            let made: Vec<_> = made.map(|g| part[&g.id].posts.len()).collect();
+            let reviewed: Vec<_> = view.after.iter().map(|r| r.folder.posts.len()).collect();
+            assert_eq!(made, reviewed, "round {round}");
+            if let Some(root) = within {
+                let outside = |all: &Folders| -> Folders {
+                    let inside = only(all.clone(), within).unwrap();
+                    let mut all = all.clone();
+                    all.retain(|id, _| !inside.contains_key(id));
+                    all
+                };
+                assert_eq!(outside(&after), outside(&whole), "round {round}");
+                let (now, then) = (&after[&root], &whole[&root]);
+                assert_eq!(
+                    (&now.name, now.parent, now.position),
+                    (&then.name, then.parent, then.position),
+                    "round {round}"
+                );
+            }
             let filed = |tree: &BTreeMap<i64, Present>| -> BTreeSet<i64> {
                 tree.values()
                     .flat_map(|f| f.posts.keys().copied())
@@ -1674,8 +1811,10 @@ pub(crate) mod tests {
             db.undo().unwrap();
             assert_eq!(now(&db), old, "round {round}");
             applied += 1;
+            single += usize::from(within.is_some());
         }
         assert!(applied > 100, "only {applied} plans were usable");
+        assert!(single > 30, "only {single} plans were about one folder");
     }
 
     #[test]
@@ -1687,11 +1826,12 @@ pub(crate) mod tests {
         add(&db, 2, 1, "owner");
         assert!(db.tidy_view(Section::Posts).is_err());
         assert_eq!(
-            db.tidy_size(Section::Posts).unwrap(),
+            db.tidy_size(Section::Posts, None).unwrap(),
             Size {
                 folders: 3,
                 posts: 3,
-                at_most: 3
+                at_most: 3,
+                enough: true
             }
         );
         let all = plan(
@@ -1752,6 +1892,131 @@ pub(crate) mod tests {
             (stored.state, stored.reason.as_deref()),
             (State::Failed, Some("why"))
         );
+    }
+
+    /// A plan for what is in one folder.
+    fn plan_in(root: i64, tree: &[(&str, &str, &str)], folders: &[(i64, &str, &[&str])]) -> Plan {
+        Plan {
+            within: Some(root),
+            ..plan(tree, folders)
+        }
+    }
+
+    #[test]
+    fn organizes_one_folder_and_nothing_else() {
+        let mut db = library(
+            "one",
+            &[
+                ("Art", &[1]),
+                ("Life", &[2]),
+                ("Life / Food", &[3, 4, 5, 6]),
+                ("Life / Food / Soups", &[7]),
+                ("Life / Food / Soup", &[8, 9]),
+                ("Life / Zoo", &[10]),
+            ],
+        );
+        db.order_group(6, Some(2), Some(3)).unwrap();
+        db.order_group(2, None, Some(1)).unwrap();
+        let food = plan_in(
+            3,
+            &[
+                (HERE, "Food", ""),
+                ("soup", "Soup", HERE),
+                ("cake", "Cakes", HERE),
+            ],
+            &[(3, HERE, &["cake"]), (4, "soup", &[]), (5, "soup", &[])],
+        );
+        let sorted = [to(3, 3, "cake"), to(3, 4, "cake"), (3, 5, None)];
+        check(
+            &mut db,
+            &food,
+            &sorted,
+            &Choices::default(),
+            &[
+                ("Life", &[2]),
+                ("Life / Zoo", &[10]),
+                ("Life / Food", &[5, 6]),
+                ("Life / Food / Cakes", &[3, 4]),
+                ("Life / Food / Soup", &[7, 8, 9]),
+                ("Art", &[1]),
+            ],
+        );
+        assert_eq!(folder(&db, "Life / Food"), 3);
+        assert_eq!(db.undo_label().unwrap().unwrap(), "Organized Food");
+        db.undo().unwrap();
+        // The review shows that folder only, as the top of its own tree.
+        let view = db.tidy_view(Section::Posts).unwrap();
+        let names = |rows: &[Row]| -> Vec<(String, Option<usize>)> {
+            rows.iter()
+                .map(|r| (r.folder.name.clone(), r.folder.parent))
+                .collect()
+        };
+        let inside = |name: &str| (name.to_string(), Some(0));
+        let top = ("Food".to_string(), None);
+        assert_eq!(view.within, Some(3));
+        assert_eq!(
+            names(&view.before),
+            [top.clone(), inside("Soup"), inside("Soups")]
+        );
+        assert_eq!(names(&view.after), [top, inside("Cakes"), inside("Soup")]);
+        let size = db.tidy_size(Section::Posts, Some(3)).unwrap();
+        assert_eq!((size.folders, size.posts, size.enough), (3, 7, true));
+        assert!(!db.tidy_size(Section::Posts, Some(1)).unwrap().enough);
+        assert!(db.tidy_size(Section::Posts, Some(99)).is_err());
+    }
+
+    #[test]
+    fn a_plan_for_one_folder_survives_changes_and_choices() {
+        let mut db = library(
+            "one-drift",
+            &[
+                ("food", &[1]),
+                ("Food", &[2, 3]),
+                ("Food / Soup", &[4]),
+                ("Food / Tea", &[5]),
+            ],
+        );
+        let food = plan_in(
+            2,
+            &[(HERE, "Food", ""), ("warm", "Warm", HERE)],
+            &[(2, HERE, &[]), (3, "warm", &[]), (4, "warm", &[])],
+        );
+        db.save_plan(Section::Posts, "", &food).unwrap();
+        let renamed = Choices {
+            names: BTreeMap::from([(HERE.to_string(), "Meals".to_string())]),
+            ..Choices::default()
+        };
+        assert!(db.choose(Section::Posts, &renamed).is_err());
+        // Tea was taken out since, and the folder itself is unticked. A folder beside it has nearly its name.
+        db.move_group(4, None).unwrap();
+        for choices in [keep(&[2], &[]), Choices::default()] {
+            check(
+                &mut db,
+                &food,
+                &[],
+                &choices,
+                &[
+                    ("Food", &[2, 3]),
+                    ("Food / Warm", &[4]),
+                    ("food", &[1]),
+                    ("Tea", &[5]),
+                ],
+            );
+            db.undo().unwrap();
+        }
+        db.delete_group(2).unwrap();
+        db.plan_state(Section::Posts, State::Ready, None).unwrap();
+        assert!(db.tidy(Section::Posts).is_err());
+        assert!(db.tidy_view(Section::Posts).is_err());
+        db.discard_plan(Section::Posts).unwrap();
+    }
+
+    #[test]
+    fn a_folder_deep_in_the_tree_can_still_be_split() {
+        let db = library("levels", &[("A", &[]), ("A / B", &[]), ("A / B / C", &[])]);
+        let now = present(&db.conn, Section::Posts).unwrap();
+        let levels = [None, Some(1), Some(2), Some(3)].map(|within| levels(&now, within));
+        assert_eq!(levels, [3, 3, 2, 2]);
     }
 
     #[test]
