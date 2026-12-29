@@ -11,7 +11,9 @@ const state = {
   here: new Set(), closed: new Set(JSON.parse(localStorage.getItem("closed") || "[]")), renaming: null,
   detail: null, draft: "", shown: null,
   reading: false, from: "runbooks", beside: true, scroll: 0, tab: 0, version: null, expanded: new Set(),
-  ai: { status: { prompts: [], organising: null, errors: {} }, making: { queue: [], step: "", made: [], failed: {}, ended: null }, updating: {}, proposals: [], plans: {}, presets: [] },
+  // Questions to the library: whether that view is open, its conversation, all conversations, and the text being typed.
+  asking: false, askedFrom: null, talk: null, talks: [], question: "",
+  ai: { asking: { running: false }, status: { prompts: [], organising: null, errors: {} }, making: { queue: [], step: "", made: [], failed: {}, ended: null }, updating: {}, proposals: [], plans: {}, presets: [] },
   // The review of a plan: its answer, the open rows, the row with the focus in each tree, and the one being renamed.
   review: false, plan: null, unfolded: new Set(), twig: {}, naming: null, seen: null,
 };
@@ -97,10 +99,12 @@ function keepFocus(container, change) {
   const name = (e) => e.dataset.key || e.ariaLabel || e.textContent;
   const had = document.activeElement;
   const active = container.contains(had) && had !== container ? name(had) : null;
+  const caret = [had.selectionStart, had.selectionEnd]; // no numbers unless it holds text
   change();
   if (active === null || had.isConnected) return;
-  const again = [...container.querySelectorAll("button, a, input, select, summary")].find((e) => name(e) === active);
+  const again = [...container.querySelectorAll("button, a, input, select, summary, textarea")].find((e) => name(e) === active);
   (again ?? container).focus({ preventScroll: true });
+  if (again && typeof caret[0] === "number") again.setSelectionRange(...caret);
 }
 
 async function api(path, body) {
@@ -187,7 +191,7 @@ function openSection(name, then = {}) {
     $("main").scrollTop = 0;
   }
   if (then.open) reset(then.open);
-  Object.assign(state, then, { reading: false, review: false });
+  Object.assign(state, then, { reading: false, review: false, asking: false });
   $("#search").value = state.text;
   return load();
 }
@@ -387,9 +391,9 @@ function chooseGroup(label, symbol, except, pick) {
 }
 
 function openGroup(key) {
-  if (state.group === key && !state.reading && !state.review) return;
+  if (state.group === key && !state.reading && !state.review && !state.asking) return;
   state.group = key;
-  state.reading = state.review = false;
+  state.reading = state.review = state.asking = false;
   $("main").scrollTop = 0;
   load();
 }
@@ -491,7 +495,7 @@ function drawNav() {
   const now = JSON.stringify([state.section, state.groups, state.totals, state.renaming?.id]);
   if (now !== drawn) drawTree();
   drawn = now;
-  for (const b of document.querySelectorAll("nav button.open")) b.ariaCurrent = String(b.dataset.key === `group ${state.group}`);
+  for (const b of document.querySelectorAll("nav button.open")) b.ariaCurrent = String(!state.asking && b.dataset.key === `group ${state.group}`);
 }
 
 function drawTree() {
@@ -720,8 +724,8 @@ function render() {
   $("#sort select").ariaLabel = `Sort. Now ${names[sortNow()]}`;
   $("#search").placeholder = `Search ${((unmade() ? state.totals.unmade?.[state.group] : state.totals.total) ?? 0).toLocaleString()} ${unmade() ? "video" : noun()}s...`;
   $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps and creators" : "Search captions, creators and hashtags";
-  const full = state.reading || state.review;
-  $("#kinds").hidden = runbooks() || state.review;
+  const full = state.reading || state.review || state.asking;
+  $("#kinds").hidden = runbooks() || state.review || state.asking;
   drawSuggestions();
   $("#filters").hidden = !showsRunbooks() || full;
   $("#make").hidden = !runbooks() || full;
@@ -731,6 +735,7 @@ function render() {
   for (const b of document.querySelectorAll("[data-view]")) b.ariaPressed = String(b.dataset.view === state.view);
   for (const b of document.querySelectorAll("[data-kind]")) b.ariaPressed = String(b.dataset.kind === state.kind);
   if (state.review) drawReview();
+  else if (state.asking) drawAsk();
   else if (!state.reading) drawList(); // the full view is drawn with its panel
   mark();
 }
@@ -769,7 +774,8 @@ function closePanel() {
   state.reading = false;
   drawPanel();
   mark();
-  document.querySelector(`article[data-id="${id}"] .title`)?.focus({ preventScroll: true });
+  if (state.asking) markSource();
+  document.querySelector(`article[data-id="${id}"] .title, .source[data-id="${id}"]`)?.focus({ preventScroll: true });
 }
 
 function drawPanel() {
@@ -973,9 +979,10 @@ async function loadAi() {
     await load(); // some new posts are no longer new
   }
   followTidying(before, state.ai);
+  await followAsking(before.asking, state.ai.asking);
   await followMaking(before.making, state.ai.making);
   await followUpdating(before.updating, state.ai.updating);
-  if (busy() || state.ai.making.queue.length || state.ai.updating.running) {
+  if (busy() || asking().running || state.ai.making.queue.length || state.ai.updating.running) {
     clearTimeout(loadAi.timer);
     loadAi.timer = setTimeout(loadAi, 1200);
   }
@@ -1073,6 +1080,7 @@ dress();
 history.replaceState(null, "");
 for (const element of document.querySelectorAll("[data-icon]")) element.prepend(icon(element.dataset.icon));
 $("#theme").addEventListener("click", appearance);
+$("#ask").addEventListener("click", () => openAsk());
 $("#organise").addEventListener("click", () => organise());
 $("#make").addEventListener("click", () => makeRunbooks());
 $("#groups").addEventListener("dblclick", (e) => {
@@ -1100,7 +1108,7 @@ $("nav").addEventListener("keydown", (e) => {
 $("#search").addEventListener("input", (e) => {
   if (!state.text.trim()) state.best = true;
   state.text = e.target.value;
-  state.reading = state.review = false;
+  state.reading = state.review = state.asking = false;
   clearTimeout(load.timer);
   load.timer = setTimeout(load, 150);
 });
@@ -1123,7 +1131,9 @@ for (const button of document.querySelectorAll("[data-section]")) {
 $(".skip").addEventListener("click", (e) => { e.preventDefault(); $("main").focus(); });
 // Only the full view adds steps to the browser's history.
 addEventListener("popstate", (e) => {
-  if (state.reading) stopReading();
+  if (e.state?.ask) openAsk(e.state.ask.id, false, e.state.ask.from);
+  else if (state.asking) closeAsk();
+  else if (state.reading) stopReading();
   else if (state.review) closeReview();
   else if (e.state?.review === state.section) openReview(false);
   else if (e.state?.reading && runbooks()) read(e.state.reading, e.state.from);
@@ -1132,7 +1142,7 @@ document.addEventListener("keydown", (e) => {
   // Esc closes the box or dialog in front, not what is behind it.
   if ($("dialog").open || $(".popover")) return;
   const typing = e.target.matches("input:not([type=checkbox]), textarea");
-  if (e.key === "Escape" && !typing) state.reading || state.review ? history.back() : state.open ? closePanel() : clearSelection();
+  if (e.key === "Escape" && !typing) state.reading || state.review || (state.asking && !state.open) ? history.back() : state.open ? closePanel() : clearSelection();
   if (typing) return;
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
   if (e.key === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) { e.preventDefault(); undoLast(); }

@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod asking;
 pub mod config;
 pub mod db;
 pub mod import;

@@ -1,5 +1,6 @@
 //! Runs Claude Code with no tools: on one post, on batches of posts to suggest folders, or to plan the folder tree.
 
+use crate::asking::Asker;
 use crate::db::{Group, Post, Section};
 use crate::making::Maker;
 use crate::planning::{self, BATCH, Root};
@@ -106,6 +107,7 @@ pub struct Worker {
     /// Works beside the prompts, because a run of runbooks takes minutes.
     pub maker: Maker,
     pub updater: Updater,
+    pub asker: Asker,
     shared: Arc<(Mutex<State>, Condvar)>,
     config: Arc<Config>,
 }
@@ -117,6 +119,7 @@ impl Worker {
         let worker = Worker {
             maker: Maker::new(config.clone()),
             updater: Updater::new(config.clone()),
+            asker: Asker::new(config.clone()),
             shared: Arc::default(),
             config,
         };
@@ -539,7 +542,7 @@ fn comments(db: &Db, post: i64) -> Result<Vec<Value>> {
         .collect())
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
@@ -649,14 +652,14 @@ pub fn last_line(text: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::db::Filter;
     use crate::{import, sample, test_dir};
     use std::os::unix::fs::PermissionsExt;
 
     /// A stand-in for Claude: records its arguments and input, then runs the given shell lines.
-    fn setup(name: &str, script: &str) -> (Config, Db, Worker, PathBuf) {
+    pub(crate) fn setup(name: &str, script: &str) -> (Config, Db, Worker, PathBuf) {
         let dir = test_dir(name);
         sample::write(&dir.join("export")).unwrap();
         let fake = dir.join("fake");

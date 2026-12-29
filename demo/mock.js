@@ -20,6 +20,7 @@
     results: {}, proposals: [], undo: [], nextId: 100000,
     status: { prompts: [], organising: null, tidying: null, errors: {}, organise_message: null },
     making: { queue: [], step: "", made: [], failed: {}, ended: null },
+    asking: { running: false }, talks: [],
   };
   window.demo = state;
 
@@ -114,6 +115,27 @@
     }
   }
 
+  // Finds posts that hold a longer word of the question. The app lets Claude choose the words and write the answer.
+  function ask({ question, conversation }) {
+    if (!question.trim()) throw new Error("Write a question first.");
+    const words = question.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+    const hits = (post) => words.filter((word) => post.caption.toLowerCase().includes(word)).length;
+    const found = posts().filter(hits).sort((a, b) => hits(b) - hits(a)).slice(0, 6)
+      .map((post) => ({ ...post, title: data.runbook[post.id]?.runbook.title ?? null }));
+    const run = (state.asking = { running: true, question, conversation: conversation ?? null, found: null, ended: null });
+    const current = (work) => () => { if (state.asking === run && run.running) work(); };
+    later(1.5, current(() => { run.found = found; }));
+    later(4, current(() => {
+      let talk = state.talks.find((t) => t.id === conversation);
+      if (!talk) state.talks.unshift(talk = { id: state.nextId++, turns: [] });
+      talk.turns.push({ question, enough: true, asked_at: Math.floor(Date.now() / 1000), parts: found.length ? [
+        { text: "These saved posts fit your question.", sources: found },
+        { text: "This is a prepared demo answer. In the app, your own Claude account reads the posts and writes it.", sources: [] }] : [] });
+      Object.assign(run, { running: false, answered: true, conversation: talk.id });
+    }));
+    return {};
+  }
+
   function reply(path, query, body) {
     const last = path.split("/").pop();
     if (path === "/api/posts") return within(posts().filter((p) => matches(p, query)), query.get("group"), state.groups);
@@ -140,10 +162,17 @@
       return { ...data.runbook[id], results: (state.results[id] ?? []).filter((r) => r.label === "Fuller runbook") };
     }
     if (path === "/api/ai") {
-      return structuredClone({ status: state.status, making: state.making, proposals: state.proposals, plans: folders.plans(), presets: data.ai.presets,
+      return structuredClone({ status: state.status, asking: state.asking, making: state.making, proposals: state.proposals, plans: folders.plans(), presets: data.ai.presets,
         updating: data.ai.updating, updated: { any: null, full: null }, update_unavailable: "demo",
         settings_file: "~/.config/jq-tools/reel-runbooks/app.yaml" });
     }
+    if (path === "/api/ask") return ask(body);
+    if (path === "/api/ask/stop") { state.asking.running = false; return {}; }
+    if (path === "/api/asked") {
+      return state.talks.map(({ id, turns }) => ({ id, question: turns[0].question, questions: turns.length, asked_at: turns.at(-1).asked_at }));
+    }
+    if (path.startsWith("/api/asked/delete/")) { state.talks = state.talks.filter((t) => t.id !== Number(last)); return {}; }
+    if (path.startsWith("/api/asked/")) return structuredClone(state.talks.find((t) => t.id === Number(last)) ?? null);
     if (path === "/api/import") return upload();
     if (path === "/api/organise") return organise() ?? {};
     if (path === "/api/tidy" && query.get("section") === "runbooks") {
