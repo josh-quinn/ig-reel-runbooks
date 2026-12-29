@@ -49,17 +49,34 @@ impl Db {
         Ok(self.conn.prepare(sql)?.exists([])?)
     }
 
-    /// Best match first with a search text, else newest save first. The filter means the same as for posts.
+    /// Best match first with a search text, else newest save first. Each word is in the text, a tag or a topic; runbooks that
+    /// only a tag or topic completes come last. The filter means the same as for posts.
     pub fn runbooks(&self, text: &str, group: Option<Option<i64>>) -> Result<Vec<Runbook>> {
         if !self.has_runbooks()? {
             return Ok(Vec::new());
         }
         let (mut from, mut wheres, mut args) = ("", Vec::new(), Vec::new());
-        let words = match_words(text);
+        // A loose sign such as & is in no text and no tag.
+        let has_letters = |word: &&str| word.contains(char::is_alphanumeric);
+        let words: Vec<&str> = text.split_whitespace().filter(has_letters).collect();
+        if words.is_empty() && !text.trim().is_empty() {
+            return Ok(Vec::new());
+        }
         if !words.is_empty() {
-            from = "JOIN notes_fts ON notes_fts.shortcode = n.shortcode";
-            wheres.push("notes_fts MATCH ?");
-            args.push(words);
+            from = "LEFT JOIN (SELECT shortcode AS found, bm25(notes_fts) AS score FROM notes_fts WHERE notes_fts MATCH ?)
+                    ON found = n.shortcode";
+            args.push(match_words(&words.join(" ")));
+            for word in words {
+                wheres.push(
+                    "(n.shortcode IN (SELECT shortcode FROM notes_fts WHERE notes_fts MATCH ?)
+                      OR n.shortcode IN (SELECT shortcode FROM note_tags WHERE instr('-' || lower(value), '-' || ?) > 0)
+                      OR n.shortcode IN (SELECT shortcode FROM note_topics WHERE instr('-' || lower(value), '-' || ?) > 0))",
+                );
+                let tag = word
+                    .trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase();
+                args.extend([match_words(word), tag.clone(), tag]);
+            }
         }
         match group {
             Some(Some(group)) => {
@@ -72,7 +89,7 @@ impl Db {
         let order = if from.is_empty() {
             "p.saved_at DESC, p.id"
         } else {
-            "bm25(notes_fts), p.id"
+            "score IS NULL, score, p.saved_at DESC, p.id"
         };
         self.list(from, &wheres, &args, order)
     }
@@ -574,7 +591,7 @@ pub(crate) mod tests {
     fn searches_the_steps_and_puts_the_best_match_first() {
         let db = library("rb-search");
         assert_eq!(
-            titles(db.runbooks("reflog", None).unwrap()),
+            titles(db.runbooks("git reflog", None).unwrap()),
             ["Undo a mistake"]
         );
         // The older one says it more often.
@@ -588,6 +605,48 @@ pub(crate) mod tests {
             "its post is not made yet"
         );
         assert_eq!(db.runbooks("\" OR *", None).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn searches_tags_and_topics_too() {
+        let db = library("rb-search-tags");
+        let find = |words: &str| titles(db.runbooks(words, None).unwrap());
+        assert_eq!(find("adoption"), ["Adopt AI"], "a word inside a topic");
+        assert_eq!(find("ai-adopt"), ["Adopt AI"]);
+        assert_eq!(find("Tools"), ["Undo a mistake"]);
+        assert_eq!(
+            find("mistake tools"),
+            ["Undo a mistake"],
+            "one word in each"
+        );
+        assert!(find("adopt tools").is_empty(), "words of two runbooks");
+        assert!(find("option").is_empty(), "the middle of a word");
+        // Both have the tag. The one that also has it in its text comes first.
+        assert_eq!(find("reflog"), ["Undo a mistake", "Adopt AI"]);
+        for odd in ["%", "_", "'", "\"", "- -"] {
+            db.runbooks(odd, None).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_search_stays_in_its_folder_and_ignores_loose_signs() {
+        let mut db = library("rb-search-folder");
+        db.file_runbooks().unwrap();
+        let git = folder(&db, "Coding / Git");
+        let find = |db: &Db, words: &str, group| titles(db.runbooks(words, group).unwrap());
+        assert_eq!(find(&db, "undo", Some(Some(git))), ["Undo a mistake"]);
+        assert_eq!(
+            find(&db, "tools reflog", Some(Some(git))),
+            ["Undo a mistake"]
+        );
+        assert!(find(&db, "adoption", Some(Some(git))).is_empty());
+        assert!(find(&db, "reflog", Some(None)).is_empty());
+        let id = db.runbooks("reflog", None).unwrap()[0].id;
+        db.place(&[id], &[], &[git], false).unwrap();
+        assert_eq!(find(&db, "reflog", Some(None)), ["Undo a mistake"]);
+        assert_eq!(find(&db, "undo & mistake", None), ["Undo a mistake"]);
+        assert_eq!(find(&db, "#tools, - mistake", None), ["Undo a mistake"]);
+        assert!(find(&db, "&", None).is_empty());
     }
 
     #[test]

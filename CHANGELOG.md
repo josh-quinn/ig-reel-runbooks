@@ -2,6 +2,8 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 ### Added
+- The search box finds runbooks by tag and topic, and a click on a tag shows every runbook that has it.
+- Redo in the sidebar, or Shift+Cmd+Z, brings back what Undo took back. It works for several steps, after an import and after a restart.
 - "Ask AI" answers questions about the whole library in plain words. It shows which posts and runbooks each part of an answer comes from,
   takes follow-up questions and keeps the conversations.
 - "Tidy folders" plans the whole folder tree with Claude: broader folders, folders inside them, merges, clear names, large folders
@@ -22,6 +24,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Security
 - The web server library `tiny_http` is updated to 0.12.2 (RUSTSEC-2026-0729 and RUSTSEC-2026-0730).
 ### Fixed
+- Undo offers an applied suggestion again also when its number in the database was given to a newer suggestion.
 - The number of posts of a selected folder stays visible, and the "..." button beside it can be seen.
 - An error from Claude stays in the sidebar with a way to continue, instead of disappearing.
 - A collection renamed on Instagram no longer comes back as a second folder when Instagram's own export is imported.

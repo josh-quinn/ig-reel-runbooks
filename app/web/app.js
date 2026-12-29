@@ -124,7 +124,7 @@ function announce(text) {
 
 // `undo` is true, or the name of another way back and what it runs.
 function say(text, undo) {
-  $("#message").replaceChildren(h("span", {}, text), ...(undo ? [h("button", { onclick: undo.run ?? undoLast }, icon("undo"), undo.name ?? "Undo")] : []));
+  $("#message").replaceChildren(h("span", {}, text), ...(undo ? [h("button", { onclick: undo.run ?? undoLast }, icon(undo.symbol ?? "undo"), undo.name ?? "Undo")] : []));
   clearTimeout(say.timer);
   say.timer = setTimeout(() => $("#message").replaceChildren(), undo ? 10000 : 7000);
 }
@@ -147,7 +147,18 @@ async function undoLast() {
   try {
     const { undone } = await api("/api/undo", {});
     await load();
-    say(`Undone: ${undone}.`);
+    say(`Undone: ${undone}.`, { name: "Redo", symbol: "redo", run: redoLast });
+    loadAi();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function redoLast() {
+  try {
+    const { redone } = await api("/api/redo", {});
+    await load();
+    say(`Redone: ${redone}.`, true);
     loadAi();
   } catch (error) {
     fail(error);
@@ -511,8 +522,10 @@ function drawTree() {
     h("ul", {}, ...childrenOf(null).map(folderItem)),
     add);
   draw($("#unmade"), ...(runbooks() ? unmadeNav() : []));
-  const last = state.totals.undo;
-  draw($("#undo"), last && h("button", { title: `Undo: ${last} (Cmd+Z)`, "data-key": "undo", onclick: undoLast }, icon("undo"), h("span", {}, `Undo: ${last}`)));
+  const { undo, redo } = state.totals;
+  draw($("#undo"),
+    undo && h("button", { title: `Undo: ${undo} (Cmd+Z)`, "data-key": "undo", onclick: undoLast }, icon("undo"), h("span", {}, `Undo: ${undo}`)),
+    redo && h("button", { title: `Redo: ${redo} (Shift+Cmd+Z)`, "data-key": "redo", onclick: redoLast }, icon("redo"), h("span", {}, `Redo: ${redo}`)));
   drawUpdating();
   drawing = false;
 }
@@ -723,7 +736,7 @@ function render() {
   draw($("#sort"), choose(names[sortNow()], "sort", Object.entries(names), sortBy, "expand_more"));
   $("#sort select").ariaLabel = `Sort. Now ${names[sortNow()]}`;
   $("#search").placeholder = `Search ${((unmade() ? state.totals.unmade?.[state.group] : state.totals.total) ?? 0).toLocaleString()} ${unmade() ? "video" : noun()}s...`;
-  $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps and creators" : "Search captions, creators and hashtags";
+  $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps, tags and creators" : "Search captions, creators and hashtags";
   const full = state.reading || state.review || state.asking;
   $("#kinds").hidden = runbooks() || state.review || state.asking;
   drawSuggestions();
@@ -1145,7 +1158,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !typing) state.reading || state.review || (state.asking && !state.open) ? history.back() : state.open ? closePanel() : clearSelection();
   if (typing) return;
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
-  if (e.key === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey) { e.preventDefault(); undoLast(); }
+  // With Shift the key is a capital letter.
+  if (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.shiftKey ? redoLast() : undoLast(); }
 });
 openSection(localStorage.getItem("section") === "runbooks" ? "runbooks" : "posts");
 loadAi();

@@ -60,7 +60,8 @@ Counts, dates and durations use tabular figures.
   where folders have their count. While it runs: a 14px ring, the step, the number of new posts and Stop. An error stays above the
   row, in the error colour, with the way out below it.
 * **Notes at the foot of the sidebar:** what AI is doing, has ready or could not finish, each over a hairline with its buttons below. The
-  text wraps, because it can be the reason of a failure. Undo is a 32px row above Update and names the last change.
+  text wraps, because it can be the reason of a failure. Undo is a 32px row above Update and names the last change. Redo is a second row below it, only while there is
+  something to redo.
 * **Review of new folders:** a full view of at most 1180px with two trees, now (2 parts) and after (3 parts), that scroll by themselves
   between the heading and the buttons. Rows are 32px, 20px deeper per level: arrow, check, icon, name, then in grey words where it came
   from, and the count. The row in focus has a 2px outline and marks its counterpart in the other tree with the stronger fill. Each tree

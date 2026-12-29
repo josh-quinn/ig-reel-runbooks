@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 
 const SCHEMA: &str = "
 CREATE TABLE app_schema (version INTEGER NOT NULL);
@@ -74,6 +74,9 @@ CREATE TABLE questions (
   id INTEGER PRIMARY KEY, conversation INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
   asked_at INTEGER NOT NULL DEFAULT (unixepoch()));
 ";
+
+/// New in version 7: an undone step stays as one that can be redone.
+const REDO: &str = "ALTER TABLE undo ADD COLUMN redo INTEGER NOT NULL DEFAULT 0;";
 
 /// How each table of the app's former own database, attached as `old`, is copied. Undo history stays behind.
 const MOVE: [(&str, &str); 9] = [
@@ -204,7 +207,7 @@ pub struct Proposal {
     pub into: String,
 }
 
-/// Everything a grouping edit can change, as it was before the edit.
+/// Everything a grouping edit can change, as it was before the edit, or for redo as it was after it.
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     groups: Vec<GroupRow>,
@@ -218,9 +221,93 @@ struct Snapshot {
     /// The section whose plan the edit applied, so that undo offers the plan again.
     #[serde(default)]
     tidied: Option<String>,
+    /// The plan it applied, as JSON, so that redo takes no newer plan for it.
+    #[serde(default)]
+    plan: Option<String>,
+    /// The suggestions that are not there in this state but in the one after it, so that going to it removes them.
+    /// Named with their post, because SQLite gives a free number out again.
+    #[serde(default)]
+    gone: Vec<(i64, Option<i64>)>,
     /// The folders that the owner put in order. Steps from before version 5 have none.
     #[serde(default)]
     positions: Vec<(i64, i64)>,
+}
+
+impl Snapshot {
+    /// The present state, with every suggestion as waiting.
+    fn now(tx: &Transaction) -> Result<Snapshot> {
+        Ok(Snapshot {
+            groups: group_rows(tx)?,
+            folders: folder_rows(tx)?,
+            membership: rows(
+                tx,
+                "SELECT post_id, group_id, placed_by FROM membership",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?,
+            used: Vec::new(),
+            waiting: waiting(tx)?,
+            tidied: None,
+            plan: None,
+            gone: Vec::new(),
+            positions: positions(tx)?.into_iter().collect(),
+        })
+    }
+
+    /// Stores it as the newest step of its kind, once the state has changed to another one.
+    fn keep(mut self, tx: &Transaction, label: &str, redo: bool) -> Result<()> {
+        let left: HashSet<_> = waiting(tx)?.iter().map(|w| (w.0, w.1)).collect();
+        let had: HashSet<_> = self.waiting.iter().map(|w| (w.0, w.1)).collect();
+        self.gone = left.difference(&had).copied().collect();
+        (self.waiting, self.used) = self
+            .waiting
+            .into_iter()
+            .partition(|w| left.contains(&(w.0, w.1)));
+        tx.execute(
+            "INSERT INTO undo (label, state, redo) VALUES (?, ?, ?)",
+            params![label, serde_json::to_string(&self)?, redo],
+        )?;
+        Ok(())
+    }
+
+    /// Makes it the present state.
+    fn restore(self, tx: &Transaction) -> Result<()> {
+        let old_paths = paths(tx, Section::Posts)?;
+        tx.execute_batch("DELETE FROM membership; DELETE FROM folders; DELETE FROM groups;")?;
+        for row in self.groups {
+            let sql =
+                "INSERT INTO groups (id, name, parent_id, icon, section) VALUES (?, ?, ?, ?, ?)";
+            tx.execute(sql, row)?;
+        }
+        for (id, position) in self.positions {
+            tx.execute(
+                "UPDATE groups SET position = ? WHERE id = ?",
+                [position, id],
+            )?;
+        }
+        for row in self.folders {
+            tx.execute("INSERT INTO folders VALUES (?, ?, ?, ?, ?)", row)?;
+        }
+        for row in self.membership {
+            tx.execute("INSERT INTO membership VALUES (?, ?, ?)", row)?;
+        }
+        follow(tx, &old_paths, &HashMap::new())?;
+        for (id, post) in self.gone {
+            let sql = "DELETE FROM proposals WHERE id = ? AND post_id IS ?";
+            tx.execute(sql, params![id, post])?;
+        }
+        for (id, post, from, into) in self.waiting {
+            let sql = "UPDATE proposals SET from_group = ?3, into_group = ?4 WHERE id = ?1 AND post_id IS ?2";
+            tx.execute(sql, params![id, post, from, into])?;
+        }
+        // Older steps can hold a merge, which has no post. Merging is part of a plan now.
+        for row in self.used.into_iter().filter(|w| w.1.is_some()) {
+            // Another suggestion can have its number by now.
+            let sql = "INSERT OR IGNORE INTO proposals
+                       SELECT iif(EXISTS (SELECT 1 FROM proposals WHERE id = ?1), NULL, ?1), ?2, ?3, ?4";
+            tx.execute(sql, row)?;
+        }
+        Ok(())
+    }
 }
 
 /// id, name, parent, icon, section
@@ -562,30 +649,19 @@ impl Db {
         change: impl FnOnce(&Transaction) -> Result<(T, HashMap<i64, i64>)>,
     ) -> Result<T> {
         let tx = self.conn.transaction()?;
-        let mut before = Snapshot {
-            groups: group_rows(&tx)?,
-            folders: folder_rows(&tx)?,
-            membership: rows(
-                &tx,
-                "SELECT post_id, group_id, placed_by FROM membership",
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?,
-            used: waiting(&tx)?,
-            waiting: Vec::new(),
-            tidied: tidied.map(|s| s.name().to_string()),
-            positions: positions(&tx)?.into_iter().collect(),
-        };
+        let mut before = Snapshot::now(&tx)?;
         let old_paths = paths(&tx, Section::Posts)?;
         let (done, heirs) = change(&tx)?;
         follow(&tx, &old_paths, &heirs)?;
-        let left: HashSet<i64> = waiting(&tx)?.iter().map(|w| w.0).collect();
-        (before.waiting, before.used) = before.used.into_iter().partition(|w| left.contains(&w.0));
+        if let Some(section) = tidied {
+            before.tidied = Some(section.name().to_string());
+            before.plan = plan_text(&tx, section.name())?;
+        }
+        before.keep(&tx, label, false)?;
+        // What was undone does not fit the new state.
+        tx.execute("DELETE FROM undo WHERE redo", [])?;
         tx.execute(
-            "INSERT INTO undo (label, state) VALUES (?, ?)",
-            params![label, serde_json::to_string(&before)?],
-        )?;
-        tx.execute(
-            "DELETE FROM undo WHERE id <= (SELECT max(id) FROM undo) - ?",
+            "DELETE FROM undo WHERE id NOT IN (SELECT id FROM undo ORDER BY id DESC LIMIT ?)",
             [UNDO_STEPS],
         )?;
         tx.commit()?;
@@ -594,53 +670,59 @@ impl Db {
 
     /// What the next undo would take back.
     pub fn undo_label(&self) -> Result<Option<String>> {
-        let sql = "SELECT label FROM undo ORDER BY id DESC LIMIT 1";
-        Ok(self.conn.query_row(sql, [], |r| r.get(0)).optional()?)
+        self.step_label(false)
+    }
+
+    /// What the next redo would bring back.
+    pub fn redo_label(&self) -> Result<Option<String>> {
+        self.step_label(true)
+    }
+
+    fn step_label(&self, redo: bool) -> Result<Option<String>> {
+        let sql = "SELECT label FROM undo WHERE redo = ? ORDER BY id DESC LIMIT 1";
+        Ok(self.conn.query_row(sql, [redo], |r| r.get(0)).optional()?)
     }
 
     pub fn undo(&mut self) -> Result<String> {
+        self.step(false)
+    }
+
+    pub fn redo(&mut self) -> Result<String> {
+        self.step(true)
+    }
+
+    /// Goes to the last step of a kind. The state it leaves becomes a step of the other kind.
+    fn step(&mut self, redo: bool) -> Result<String> {
         let tx = self.conn.transaction()?;
         let last: Option<(i64, String, String)> = tx
             .query_row(
-                "SELECT id, label, state FROM undo ORDER BY id DESC LIMIT 1",
-                [],
+                "SELECT id, label, state FROM undo WHERE redo = ? ORDER BY id DESC LIMIT 1",
+                [redo],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let (id, label, state) = last.ok_or("there is nothing to undo")?;
-        let before: Snapshot = serde_json::from_str(&state)?;
-        let old_paths = paths(&tx, Section::Posts)?;
-        tx.execute_batch("DELETE FROM membership; DELETE FROM folders; DELETE FROM groups;")?;
-        for row in before.groups {
-            let sql =
-                "INSERT INTO groups (id, name, parent_id, icon, section) VALUES (?, ?, ?, ?, ?)";
-            tx.execute(sql, row)?;
+        let nothing = if redo {
+            "there is nothing to redo"
+        } else {
+            "there is nothing to undo"
+        };
+        let (id, label, state) = last.ok_or(nothing)?;
+        let wanted: Snapshot = serde_json::from_str(&state)?;
+        let mut left = Snapshot::now(&tx)?;
+        if let Some(section) = &wanted.tidied {
+            let (from, to) = if redo {
+                ("ready", "applied")
+            } else {
+                ("applied", "ready")
+            };
+            // Steps from before version 7 do not hold their plan.
+            let sql = "UPDATE plans SET state = ?1 WHERE section = ?2 AND state = ?3 AND (?4 IS NULL OR plan = ?4)";
+            tx.execute(sql, params![to, section, from, wanted.plan])?;
+            left.tidied = Some(section.clone());
+            left.plan = wanted.plan.clone().or(plan_text(&tx, section)?);
         }
-        for (id, position) in before.positions {
-            tx.execute(
-                "UPDATE groups SET position = ? WHERE id = ?",
-                [position, id],
-            )?;
-        }
-        for row in before.folders {
-            tx.execute("INSERT INTO folders VALUES (?, ?, ?, ?, ?)", row)?;
-        }
-        for row in before.membership {
-            tx.execute("INSERT INTO membership VALUES (?, ?, ?)", row)?;
-        }
-        follow(&tx, &old_paths, &HashMap::new())?;
-        for (id, post, from, into) in before.waiting {
-            let sql = "UPDATE proposals SET from_group = ?3, into_group = ?4 WHERE id = ?1 AND post_id IS ?2";
-            tx.execute(sql, params![id, post, from, into])?;
-        }
-        // Older steps can hold a merge, which has no post. Merging is part of a plan now.
-        for row in before.used.into_iter().filter(|w| w.1.is_some()) {
-            tx.execute("INSERT OR IGNORE INTO proposals VALUES (?, ?, ?, ?)", row)?;
-        }
-        if let Some(section) = before.tidied {
-            let sql = "UPDATE plans SET state = 'ready' WHERE section = ? AND state = 'applied'";
-            tx.execute(sql, [section])?;
-        }
+        wanted.restore(&tx)?;
+        left.keep(&tx, &label, !redo)?;
         tx.execute("DELETE FROM undo WHERE id = ?", [id])?;
         tx.commit()?;
         Ok(label)
@@ -1054,6 +1136,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     if from < 6 {
         tx.execute_batch(QUESTIONS)?;
     }
+    if from < 7 {
+        tx.execute_batch(REDO)?;
+    }
     tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
     tx.commit()?;
     Ok(())
@@ -1072,6 +1157,7 @@ fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
         tx.execute_batch(PLANS)?;
         tx.execute_batch(WITHIN)?;
         tx.execute_batch(QUESTIONS)?;
+        tx.execute_batch(REDO)?;
         tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
         if old.is_some() {
             copy(&tx)?;
@@ -1269,6 +1355,12 @@ fn follow(tx: &Transaction, old: &HashMap<i64, String>, heirs: &HashMap<i64, i64
         }
     }
     Ok(())
+}
+
+fn plan_text(tx: &Transaction, section: &str) -> Result<Option<String>> {
+    let sql = "SELECT plan FROM plans WHERE section = ?";
+    let found = tx.query_row(sql, [section], |r| r.get(0)).optional()?;
+    Ok(found.flatten())
 }
 
 fn taken(name: &str) -> String {
@@ -1596,6 +1688,128 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
     }
 
     #[test]
+    fn redo_brings_back_each_undone_change_also_after_a_restart() {
+        let mut db = folders("redo");
+        let file = PathBuf::from(db.conn.path().unwrap());
+        let data = file.parent().unwrap().to_path_buf();
+        let mut states = vec![tree(&db)];
+        db.rename_group(1, "Programming").unwrap();
+        states.push(tree(&db));
+        db.move_group(3, Some(2)).unwrap();
+        states.push(tree(&db));
+        db.delete_group(2).unwrap();
+        states.push(tree(&db));
+        assert_eq!(db.redo_label().unwrap(), None);
+        assert!(db.redo().is_err());
+        for _ in 0..2 {
+            for state in states.iter().rev().skip(1) {
+                db.undo().unwrap();
+                assert_eq!(&tree(&db), state);
+            }
+            drop(db);
+            db = Db::open(&file, &data).unwrap();
+            assert_eq!(db.redo_label().unwrap().unwrap(), "Renamed to Programming");
+            for state in &states[1..] {
+                db.redo().unwrap();
+                assert_eq!(&tree(&db), state);
+            }
+            assert_eq!(db.redo_label().unwrap(), None);
+        }
+        db.undo().unwrap();
+        db.rename_group(1, "Code").unwrap();
+        assert_eq!(db.redo_label().unwrap(), None, "a new change ends redo");
+        assert_eq!(db.undo_label().unwrap().unwrap(), "Renamed to Code");
+    }
+
+    #[test]
+    fn going_back_and_forth_loses_no_step() {
+        let mut db = folders("redo-steps");
+        let steps = |db: &Db| number(&db.conn, "SELECT count(*) FROM undo");
+        for n in 0..UNDO_STEPS {
+            db.rename_group(1, &format!("Name {n}")).unwrap();
+        }
+        assert_eq!(steps(&db), UNDO_STEPS);
+        for _ in 0..UNDO_STEPS {
+            db.undo().unwrap();
+        }
+        assert!(db.undo().is_err());
+        for _ in 0..UNDO_STEPS {
+            db.redo().unwrap();
+        }
+        db.rename_group(1, "Last").unwrap();
+        assert_eq!(steps(&db), UNDO_STEPS);
+    }
+
+    #[test]
+    fn a_redone_suggestion_is_applied_again_and_not_offered() {
+        let mut db = folders("redo-suggestion");
+        db.suggest(2, Some(2), "Music").unwrap();
+        db.suggest(3, None, "Code").unwrap();
+        let ids: Vec<i64> = db.proposals().unwrap().iter().map(|p| p.id).collect();
+        db.apply(&ids[..1]).unwrap();
+        let applied = db.post(2).unwrap().groups;
+        db.undo().unwrap();
+        assert_eq!(db.proposals().unwrap().len(), 2);
+        db.redo().unwrap();
+        assert_eq!(db.post(2).unwrap().groups, applied);
+        let left: Vec<i64> = db.proposals().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(left, ids[1..]);
+        db.undo().unwrap();
+        assert_eq!(db.proposals().unwrap().len(), 2, "undo offers it again");
+        db.dismiss(&ids).unwrap();
+        db.redo().unwrap();
+        assert_eq!(db.post(2).unwrap().groups, applied);
+        db.undo().unwrap();
+        assert!(
+            db.proposals().unwrap().is_empty(),
+            "a dismissed one stays away"
+        );
+    }
+
+    #[test]
+    fn redo_leaves_a_newer_suggestion_with_the_same_number() {
+        let mut db = folders("redo-number");
+        db.suggest(2, Some(2), "Music").unwrap();
+        let ids = |db: &Db| -> Vec<i64> { db.proposals().unwrap().iter().map(|p| p.id).collect() };
+        let first = ids(&db);
+        db.apply(&first).unwrap();
+        db.undo().unwrap();
+        db.dismiss(&first).unwrap();
+        db.suggest(3, None, "Code").unwrap();
+        assert_eq!(ids(&db), first, "SQLite gives the number out again");
+        db.redo().unwrap();
+        assert_eq!(db.proposals().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn undo_offers_a_suggestion_again_when_its_number_is_taken() {
+        let mut db = folders("undo-number");
+        db.suggest(2, Some(2), "Music").unwrap();
+        let id = db.proposals().unwrap()[0].id;
+        db.apply(&[id]).unwrap();
+        db.suggest(3, None, "Code").unwrap();
+        db.undo().unwrap();
+        assert_eq!(db.proposals().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn upgrades_a_database_of_version_6_and_keeps_its_undo_steps() {
+        let mut db = folders("db-upgrade-6");
+        let file = PathBuf::from(db.conn.path().unwrap());
+        db.rename_group(1, "Programming").unwrap();
+        db.conn
+            .execute_batch("ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 6;")
+            .unwrap();
+        drop(db);
+        let mut db = Db::open(&file, file.parent().unwrap()).unwrap();
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), VERSION);
+        db.undo().unwrap();
+        assert_eq!(paths(&db)[0], "Code");
+        db.redo().unwrap();
+        assert!(paths(&db).contains(&"Programming".to_string()));
+    }
+
+    #[test]
     fn a_waiting_suggestion_follows_its_folder() {
         let mut db = folders("follow");
         for (post, into) in [(2, "Music"), (3, "Music / Jazz")] {
@@ -1630,7 +1844,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO folders (name, group_id) SELECT name, id FROM groups;
                  ALTER TABLE groups DROP COLUMN position; ALTER TABLE folders DROP COLUMN section; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
-                 UPDATE app_schema SET version = 1;",
+                 ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 1;",
             )
             .unwrap();
         drop(db);
@@ -1663,7 +1877,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.rename_group(food, "Meals").unwrap();
         db.conn
             .execute_batch("ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
-                 UPDATE app_schema SET version = 2;")
+                 ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 2;")
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, &dir).unwrap();
@@ -1691,7 +1905,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO posts VALUES (1, 'P1', '', 'video', '', '', '', 0, 1, 0, 0);
                  INSERT INTO proposals (post_id, from_group, into_group) VALUES (NULL, 1, 'Home'), (1, NULL, 'Meals');
-                 ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; UPDATE app_schema SET version = 3;",
+                 ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 3;",
             )
             .unwrap();
         drop(db);
@@ -1713,7 +1927,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.conn
             .execute_batch(
                 "INSERT INTO plans (section, state, note) VALUES ('posts', 'ready', 'mine');
-                 DROP TABLE questions; UPDATE app_schema SET version = 5;",
+                 DROP TABLE questions; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 5;",
             )
             .unwrap();
         drop(db);

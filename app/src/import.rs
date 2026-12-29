@@ -1157,6 +1157,20 @@ mod tests {
             }
             run(&mut early, &dir).unwrap();
             assert_eq!(tree(&late), tree(&early), "{steps} steps");
+            // The other way: redo after the import equals importing after the redo.
+            let (mut late, dir) = ready(&format!("redo-late-{steps}"));
+            let (mut early, _) = ready(&format!("redo-early-{steps}"));
+            for _ in 0..steps {
+                late.undo().unwrap();
+                early.undo().unwrap();
+            }
+            run(&mut late, &dir).unwrap();
+            for _ in 0..steps {
+                late.redo().unwrap();
+                early.redo().unwrap();
+            }
+            run(&mut early, &dir).unwrap();
+            assert_eq!(tree(&late), tree(&early), "{steps} steps redone");
         }
     }
 

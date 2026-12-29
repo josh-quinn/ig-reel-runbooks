@@ -267,6 +267,8 @@ img.picture { transition: transform 0.3s; }
 .about .title { max-width: 100%; height: 20px; align-self: flex-start; font: 600 14px/20px var(--sans); letter-spacing: -0.35px; }
 .summary { color: var(--on-surface-variant); font: 400 13px/18px var(--sans); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .marks { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+button.tag { display: block; height: auto; cursor: pointer; }
+button.tag:hover { color: var(--on-surface); text-decoration: underline; }
 .about .marks { flex-wrap: nowrap; }
 .runbook:hover .tag, .runbook.open .tag, .runbook.selected .tag { background: var(--background); }
 .when { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 150px; font: 500 12px/16px var(--sans); }
@@ -459,7 +461,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 #suggestions > div > div { display: flex; align-items: center; gap: 6px; }
 #undo { flex: none; padding: 0 12px; }
 #undo:not(:empty) { padding: 8px 12px; border-top: 1px solid var(--surface-high); }
-#undo button { width: 100%; justify-content: flex-start; gap: 10px; height: auto; min-height: 32px; padding-block: 4px; color: var(--on-surface-variant); font: 500 12px/16px var(--sans); }
+#undo button { display: flex; width: 100%; justify-content: flex-start; gap: 10px; height: auto; min-height: 32px; padding-block: 4px; color: var(--on-surface-variant); font: 500 12px/16px var(--sans); }
 #undo span { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 #heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .dialog-foot .aside { margin-right: auto; }

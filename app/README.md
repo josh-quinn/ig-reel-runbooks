@@ -28,7 +28,8 @@ Drag a post onto a folder to move it there. With several selected, all of them m
 An open folder shows the posts of every folder in it.
 
 **Runbooks.** The switch at the top of the sidebar shows the runbooks that reel-runbooks made. They have folders of their own,
-filed the first time by area and topic, and moving one leaves its post where it is. Search looks through the steps as well.
+filed the first time by area and topic, and moving one leaves its post where it is. Search looks through the steps, tags and
+topics as well, and a click on a tag shows every runbook that has it.
 "Open full view" or a double-click shows a runbook beside its post. "Copy prompt" copies the prompt that asks for a fuller
 version; "Develop with AI" runs it on your own Claude Code and saves the answer beside the original.
 
@@ -67,6 +68,7 @@ sends title, summary and topics instead of caption and hashtags. A folder sugges
 and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
 
 **Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
+Redo, or Shift+Cmd+Z, brings an undone change back until you make a new one, also after a restart.
 Importing keeps that list: undoing an older change leaves the imported posts in place.
 
 **Appearance.** The sun or moon in the header opens a choice of light or dark, and of the bordered style (the default) or a plain

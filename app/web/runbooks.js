@@ -2,7 +2,22 @@
 "use strict";
 
 const words = (value) => value.replaceAll("-", " ");
-const marks = (runbook) => [...new Set([runbook.type, ...runbook.topics, ...runbook.tags])].map(words);
+// Type, topics and tags, each once. A click shows every runbook that has it.
+function marks(runbook, most = Infinity, inRow = false) {
+  return [...new Set([runbook.type, ...runbook.topics, ...runbook.tags])].filter(Boolean).slice(0, most).map((value) => h("button", {
+    className: "tag", title: `Show all runbooks with ${words(value)}`, "data-key": `mark ${runbook.id} ${value}`,
+    // Rows would be hard to walk through with four more stops each. The panel has the same buttons.
+    ...(inRow && { tabIndex: -1 }),
+    onclick: (e) => { e.stopPropagation(); showMarked(value === runbook.type ? "type" : "tag", value); },
+    ondblclick: (e) => e.stopPropagation(),
+  }, words(value)));
+}
+
+async function showMarked(filter, value) {
+  await openSection("runbooks", { ...Object.fromEntries(["group", "text", "type", "tag", "date"].map((key) => [key, ""])), [filter]: value });
+  $("main").scrollTop = 0;
+  say(`${plural(state.posts.length, "runbook")} with ${words(value)}.`);
+}
 
 /* List and filters */
 
@@ -11,7 +26,7 @@ function runbookRow(runbook) {
     h("div", { className: "about" },
       titleButton(runbook),
       h("p", { className: "summary" }, runbook.summary),
-      h("div", { className: "marks" }, ...marks(runbook).slice(0, 4).map(tag))),
+      h("div", { className: "marks" }, ...marks(runbook, 4, true))),
     h("div", { className: "when" }, h("span", {}, by(runbook)), h("span", { className: "date" }, savedOn(runbook))));
 }
 
@@ -140,6 +155,7 @@ function drawRunbookPanel() {
     h("div", { className: "panel-body brief" },
       h("div", { className: "lead" }, picture(runbook), h("h2", {}, runbook.title)),
       h("p", { className: "caption" }, runbook.summary),
+      h("div", { className: "marks" }, ...marks(runbook)),
       ...steps(text.steps),
       foldersSection(runbook)),
     h("div", { className: "panel-foot" },
@@ -219,7 +235,7 @@ function drawReading() {
     h("div", { className: "reading-title" },
       h("h2", {}, runbook.title),
       h("p", {}, `${by(runbook)}, saved ${savedOn(runbook)}`),
-      h("div", { className: "marks" }, ...marks(runbook).map(tag))),
+      h("div", { className: "marks" }, ...marks(runbook))),
     labelled("Overview", h("div", { className: "answer" }, ...markdown(text.overview, true))),
     links.length > 0 && labelled("Links", ...links.map((link) => h("p", {}, outside(link)))),
     status.errors[runbook.id] && h("p", { className: "error", role: "alert" }, status.errors[runbook.id]),
