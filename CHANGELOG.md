@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The app has its own icon, in the browser tab and in the header.
 ### Changed
 - Dragging a post onto a folder moves it there. Before, it also stayed in its old folder.
+- The demo shows "Tidy folders" and "Organize folder" with a prepared plan, and its folders can be arranged.
 - A tidy leaves no post directly in a top-level folder that has folders inside it, and AI files no post there.
 - "Tidy folders" replaces "Organise with AI". Suggestions for single posts are grouped by folder, and no review opens by itself.
 - An import files only posts without a folder. A filed post that joins another collection stays where it is. See ADR 0011.
