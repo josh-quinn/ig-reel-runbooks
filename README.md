@@ -102,6 +102,9 @@ New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step 
 
 What it does, its keys and its settings: [app/README.md](app/README.md).
 
+**Asking.** Press **Ask AI** and ask in your own words, such as "What can I cook in 20 minutes?". Claude answers from your saved posts and
+runbooks and shows which ones each part comes from.
+
 **Filing.** Drag posts into folders, or press **Tidy folders** and let Claude plan a clearer folder tree. You review it first, nothing moves
 until you apply it, and every folder change can be undone.
 

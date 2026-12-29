@@ -67,6 +67,9 @@ Counts, dates and durations use tabular figures.
   is one tab stop. The only solid ink action says what it does, "Apply: 52 folders become 39". Below 1240px only the new tree is shown.
 * **Runbook text:** numbered tabs, underlined in the panel and soft 32px pills in the full view. The first action sits in a soft box, small grey capitals name the other parts, and code sits on soft fill with its Copy button.
 * **Full view:** one column of at most 760px, a 24px bold title, and a bar on top that stays in view: back on the left, one solid ink action and soft ones on the right. Transcript, text on screen and caption are closed 44px soft rows. The post is in the 360px panel beside it.
+* **Ask AI:** a soft 32px button right of the search. Its view is one column of at most 760px like the full view: the question as a 20px title, the
+  parts of the answer 20px apart, and under each its sources as soft cards with a 48 by 64px picture, at least 220px wide. The open source has
+  a 2px ink ring. A small grey label marks what is not from the library. The field for the next question comes last, in a soft 12px box.
 * **Dialogs:** 512px (384px for one field) over a 35% black backdrop; one primary action, bottom right.
 * **Messages:** ink strip above the floating bar. Every folder change offers Undo there instead of asking first.
 * **Icons:** Material Symbols Outlined, 16px, or 15px inside buttons.

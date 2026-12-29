@@ -15,6 +15,7 @@ const MAKING: &str = include_str!("../web/making.js");
 const UPDATING: &str = include_str!("../web/updating.js");
 const PLAYER: &str = include_str!("../web/player.js");
 const TIDY: &str = include_str!("../web/tidy.js");
+const ASKING: &str = include_str!("../web/asking.js");
 const STYLE: &str = include_str!("../web/app.css");
 const ICONS: &str = include_str!("../web/icons.js");
 const FAVICON: &[u8] = include_bytes!("../web/favicon.png");
@@ -302,6 +303,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("GET", "/updating.js") => Ok(reply(200, "text/javascript; charset=utf-8", UPDATING)),
         ("GET", "/player.js") => Ok(reply(200, "text/javascript; charset=utf-8", PLAYER)),
         ("GET", "/tidy.js") => Ok(reply(200, "text/javascript; charset=utf-8", TIDY)),
+        ("GET", "/asking.js") => Ok(reply(200, "text/javascript; charset=utf-8", ASKING)),
         ("GET", "/app.css") => Ok(reply(200, "text/css; charset=utf-8", STYLE)),
         ("GET", "/icons.js") => Ok(reply(200, "text/javascript; charset=utf-8", ICONS)),
         ("GET", "/favicon.png") => Ok(reply(200, "image/png", FAVICON)),

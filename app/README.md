@@ -32,6 +32,12 @@ filed the first time by area and topic, and moving one leaves its post where it 
 "Open full view" or a double-click shows a runbook beside its post. "Copy prompt" copies the prompt that asks for a fuller
 version; "Develop with AI" runs it on your own Claude Code and saves the answer beside the original.
 
+**Asking.** "Ask AI" beside the search box answers a question about everything you saved, in your own words: find something again,
+collect ideas, plan with it. Each part of an answer shows the posts it comes from, and a click opens one beside the answer. What Claude adds
+by itself is marked "Not from your library". Follow-up questions continue the conversation. Conversations are kept until you delete
+them. A question is two requests to Claude: one for search words, one for the answer from the up to 45 posts that the app found with
+them. In tries with 1,800 posts this took 10 to 30 seconds. Asking changes nothing in your library.
+
 **Making runbooks.** "Not made yet" lists the saved videos without a runbook. Select some, or press "Make runbooks" for the
 newest. The app runs reel-runbooks to download and transcribe each video, a small Claude model writes the text, and
 reel-runbooks checks it and deletes the video. On reels of up to a minute this took half a minute each and cost about $0.002.
@@ -52,8 +58,10 @@ changes. One plan waits at a time for posts and one for runbooks, so a new plan 
 The same dialog files unsorted, selected or new posts into the folders you have. New posts of a folder that has folders inside it
 wait there until you sort them.
 
-**AI.** Prompts, plans and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
-the post's caption, comments, creator and any transcript. A plan sends each folder's name, number of posts, common hashtags and a few
+**AI.** Questions, prompts, plans and folder suggestions run your own Claude Code (`claude`) with every tool switched off. A prompt sends
+the post's caption, comments, creator and any transcript. A question sends your
+folder names, the last questions and answers of the conversation, and for each post that was found the creator, type, folders, the start of
+the caption and the start of its runbook. A plan sends each folder's name, number of posts, common hashtags and a few
 captions, and for folders that it splits also the creator, hashtags and start of the caption of each post. For runbooks it
 sends title, summary and topics instead of caption and hashtags. A folder suggestion sends creator, type, the start of the caption
 and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
