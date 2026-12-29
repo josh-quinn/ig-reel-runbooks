@@ -34,7 +34,7 @@
 
   const CHAPTERS = [
     ["Add", "Add your saves", "Upload Instagram's own export. No login.", "bookmarks"],
-    ["Organise", "Organise them", "Claude suggests a folder for each loose post.", "folder_open"],
+    ["Organise", "Organise them", "Claude sorts loose posts and tidies your folders.", "folder_open"],
     ["Ask", "Ask about one", "Get a summary, a recipe or an answer.", "auto_awesome"],
     ["Make", "Make a runbook", "Turn a video into steps you can follow.", "menu_book"],
     ["Read", "Follow it", "Start with the first action.", "check"],
@@ -46,7 +46,8 @@
   const folderRows = () => [...document.querySelectorAll("#groups .open")];
 
   // The card for this moment. `target` is what it points at; without `go` the card's main button presses the target,
-  // `wait` shows a running step without a button, and `next` marks a result as read.
+  // `wait` shows a running step without a button, `next` marks a result as read, and `free` is a part of the page that
+  // reacts too.
   function moment() {
     const dialog = $("dialog").open;
     if (!seen.has("welcome")) return { id: "welcome", go: "Start the tour", next: true };
@@ -76,7 +77,7 @@
     if (!mock.reviewed) {
       const unsorted = () => [...document.querySelectorAll("dialog .option")].find((option) => option.textContent.startsWith("File unsorted posts"));
       if (dialog && !unsorted()?.querySelector("input").checked) {
-        return { id: "choose", chapter: 1, title: "Choose what to sort", text: "The app can also tidy the whole folder tree. The demo files the loose posts.", target: unsorted, go: "File unsorted posts" };
+        return { id: "choose", chapter: 1, title: "Choose what to sort", text: "The loose posts go first. All folders come after that.", target: unsorted, go: "File unsorted posts" };
       }
       return dialog
         ? { id: "suggest", chapter: 1, title: "Ask for suggestions", text: "Claude picks from the folders you have.", target: confirmButton, go: "Ask Claude" }
@@ -85,7 +86,28 @@
     if (!seen.has("sorted")) {
       const left = loose();
       return { id: "sorted", chapter: 1, title: left ? `${count(left, "post")} still loose` : "Every post has a folder",
-        text: left ? "You left them out, so they stay in Unsorted." : "Unsorted is empty. In the app, one Undo puts everything back.", target: folderRows, go: "Next: ask about a post", next: true };
+        text: left ? "You left them out, so they stay in Unsorted." : "Unsorted is empty. One Undo puts everything back.", target: folderRows, go: "Next: tidy the folders", next: true };
+    }
+
+    const plan = mock.tidy?.state;
+    if (mock.status.tidying) {
+      const { done, total } = mock.status.tidying;
+      return { id: "planning", chapter: 1, title: "Claude is planning the folders", text: total ? `Sorting posts, ${done + 1} of ${total}.` : "It looks at the names and at some posts of each folder.", target: () => $("#suggestions .running"), wait: true };
+    }
+    if (plan === "ready" || plan === "failed") {
+      if (plan === "ready" && state.review) {
+        return { id: "tidy", chapter: 1, title: "Now and after, side by side", text: "Untick what should stay as it is. Double-click a new folder to rename it.", target: () => $(".review-foot .primary"), free: () => $(".review"), go: "Apply" };
+      }
+      return { id: "plan", chapter: 1, title: plan === "ready" ? "The new folders are ready" : "The plan is not finished", text: plan === "ready" ? "Nothing has moved yet." : "It continues where it stopped.", target: () => $("#suggestions .soft"), go: plan === "ready" ? "Review" : "Continue" };
+    }
+    if (!plan) {
+      return dialog
+        ? { id: "tidy-ask", chapter: 1, title: "Ask for a tidier tree", text: "Claude groups related folders and splits large ones. You can add a note.", target: confirmButton, go: "Ask Claude" }
+        : { id: "tidy-open", chapter: 1, title: "Tidy all folders", text: "Some belong together, and Code holds two topics. Claude can plan a clearer tree.", target: () => $("#organise"), go: "Tidy folders" };
+    }
+    if (!seen.has("tidied")) {
+      return { id: "tidied", chapter: 1, title: plan === "applied" ? "A tidier folder tree" : "Your folders stay as they are",
+        text: plan === "applied" ? "Drag a folder to give it another place, or a post to move it. Undo takes it back." : "You can ask for a new plan at any time.", target: folderRows, go: "Next: ask about a post", next: true };
     }
 
     const made = mock.books.has(star);
@@ -140,7 +162,7 @@
     const main = go && h("button", { className: "primary", onclick: press }, go, arrow());
     if (id === "welcome") {
       card.replaceChildren(h("h2", {}, "Turn saved reels into runbooks"),
-        h("p", {}, "A two minute tour of the real app, in this page only. The AI answers are prepared, and only Play video contacts Instagram."),
+        h("p", {}, "A three minute tour of the real app, in this page only. The AI answers are prepared, and only Play video contacts Instagram."),
         h("ol", {}, ...CHAPTERS.map(([, name, line, symbol]) => h("li", {}, icon(symbol), h("span", {}, h("strong", {}, name), line)))),
         h("div", { className: "tour-foot" }, leave("Explore on my own"), main));
     } else if (id === "end") {
@@ -223,6 +245,7 @@
     const at = box ?? { left: innerWidth / 2, top: innerHeight / 2, right: innerWidth / 2, bottom: innerHeight / 2 };
     Object.assign(ring.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.right - at.left}px`, height: `${at.bottom - at.top}px` });
     ring.classList.toggle("none", !box);
+    ring.classList.toggle("free", Boolean(now.free));
     Object.assign(card.style, { left: `${left}px`, top: `${top}px` });
     card.dataset.side = side;
     // The arrow points at the middle of the target, also when the card had to move along an edge.
@@ -231,7 +254,7 @@
   }
 
   // While the tour runs, only its card, its target and an open dialog react. Anything else makes the card nod.
-  const allowed = (element) => card.contains(element) || $("dialog").contains(element) || (!now.next && [now.target?.()].flat().some((e) => e?.contains?.(element)));
+  const allowed = (element) => card.contains(element) || $("dialog").contains(element) || (!now.next && [now.target?.(), now.free?.()].flat().some((e) => e?.contains?.(element)));
   function guard(event) {
     if (!running || allowed(event.target)) return;
     event.preventDefault();

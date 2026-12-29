@@ -156,14 +156,16 @@ def pages(site: Path) -> None:
         (site / source.name).write_text(text)
     (site / "app.css").write_text((WEB / "app.css").read_text().replace('url("/fonts/', 'url("fonts/'))
     shutil.copytree(WEB / "fonts", site / "fonts", dirs_exist_ok=True)
+    for picture in WEB.glob("*.png"):
+        shutil.copy(picture, site / picture.name)
     html = re.sub(r'(href|src)="/(?=\w)', r'\1="', (WEB / "index.html").read_text())
-    scripts = '<script src="data.js"></script>\n<script src="mock.js"></script>\n'
+    scripts = "".join(f'<script src="{name}"></script>\n' for name in ("data.js", "folders.js", "mock.js"))
     style, icons = '<link rel="stylesheet" href="app.css">', '<script src="icons.js">'
     if style not in html or icons not in html:
         raise SystemExit("app/web/index.html changed: the demo no longer finds where its own files go")
     html = html.replace(style, style + '\n<link rel="stylesheet" href="tour.css">').replace(icons, scripts + icons)
     (site / "index.html").write_text(html.rstrip() + '\n<script src="tour.js"></script>\n')
-    for name in ("mock.js", "tour.js", "tour.css"):
+    for name in ("folders.js", "mock.js", "tour.js", "tour.css"):
         if (DEMO / name).exists():
             shutil.copy(DEMO / name, site / name)
 

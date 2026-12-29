@@ -24,6 +24,7 @@ range All time) and takes its `saved_posts.json` and `saved_collections.json`. T
 the dragged folder moves inside instead. Drag a folder onto the "Folders" heading to take it back to the top level.
 Drag it to the edge between two folders to put it there. A level that you never ordered stays in alphabetical order.
 Double-click a name to change it and an icon to pick another. The "..." button and a right-click offer the same without dragging.
+Drag a post onto a folder to move it there. With several selected, all of them move. "Add to folder" keeps a post in its old folder too.
 An open folder shows the posts of every folder in it.
 
 **Runbooks.** The switch at the top of the sidebar shows the runbooks that reel-runbooks made. They have folders of their own,

@@ -10,11 +10,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - New posts of a folder that has folders inside it are counted, with a button to sort them.
 - The app has its own icon, in the browser tab and in the header.
 ### Changed
+- Dragging a post onto a folder moves it there. Before, it also stayed in its old folder.
+- The demo shows "Tidy folders" and "Organize folder" with a prepared plan, and its folders can be arranged.
 - A tidy leaves no post directly in a top-level folder that has folders inside it, and AI files no post there.
 - "Tidy folders" replaces "Organise with AI". Suggestions for single posts are grouped by folder, and no review opens by itself.
 - An import files only posts without a folder. A filed post that joins another collection stays where it is. See ADR 0011.
 - AI also suggests folders for posts that you placed by hand, and only folders that exist.
 - "All posts" and "Unsorted" are on the same level as the top-level folders.
+### Security
+- The web server library `tiny_http` is updated to 0.12.2 (RUSTSEC-2026-0729 and RUSTSEC-2026-0730).
 ### Fixed
 - The number of posts of a selected folder stays visible, and the "..." button beside it can be seen.
 - An error from Claude stays in the sidebar with a way to continue, instead of disappearing.
