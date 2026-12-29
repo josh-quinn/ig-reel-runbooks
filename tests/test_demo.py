@@ -78,3 +78,11 @@ def test_the_page_scripts_do_not_overwrite_each_other():
         for name in re.findall(r"^(?:async )?(?:function|const|let) (\w+)", script.read_text(), re.M)
     ]
     assert sorted({name for name in names if names.count(name) > 1}) == []
+
+
+def test_dropping_posts_on_a_folder_moves_them():
+    # Posts were only added to the folder, so they stayed in the old one too.
+    app = (ROOT / "app" / "web" / "app.js").read_text()
+    drop = re.search(r"dropZone\(row, .*?\n  } }\)\);", app, re.S).group()
+    assert "Move to this folder" in drop and "Add to this folder" not in drop
+    assert "place(JSON.parse(posts), group.id, true)" in drop

@@ -50,6 +50,18 @@ owner never ordered SHALL stay in alphabetical order. The target SHALL show wher
 - **WHEN** the owner looks at the sidebar
 - **THEN** the icons and names of "All posts", "Unsorted" and every top-level folder start at the same distance from the edge
 
+### Requirement: Dragging a post moves it
+Dropping posts or runbooks on a folder SHALL move them there: they SHALL leave every other folder they were in. The app SHALL say so
+before the drop, and one Undo SHALL take it back. Putting a post in a second folder SHALL stay possible with "Add to folder".
+
+#### Scenario: Drag a post to another folder
+- **WHEN** the owner drags a post from Food to Travel
+- **THEN** the post is in Travel and no longer in Food
+
+#### Scenario: Drag several posts
+- **WHEN** three posts are selected and the owner drags one of them to Travel
+- **THEN** all three move to Travel
+
 ### Requirement: Number of posts always visible
 The number of posts of a folder SHALL stay visible while the folder is selected, focused or under the pointer. The button for its actions
 SHALL appear beside the number and SHALL NOT cover it.

@@ -283,6 +283,7 @@ function item(post, className, ...content) {
     ondragstart: (e) => {
       const ids = state.selected.has(post.id) ? [...state.selected] : [post.id];
       e.dataTransfer.setData("text/plain", JSON.stringify(ids));
+      e.dataTransfer.effectAllowed = "move"; // no plus sign at the pointer
     },
   }, h("input", {
     type: "checkbox", className: "check", ariaLabel: `Select ${titleOf(post)}`, "data-key": `check ${post.id}`,
@@ -670,10 +671,10 @@ function folderDrag(row, group) {
     dragged = null;
     row.classList.remove("dragging");
   });
-  // A runbook moves. A post is added, because collections share posts.
-  dropZone(row, (e) => (dragged ? dropRule(group, e) : { text: runbooks() ? "Move to this folder" : "Add to this folder", run: (data) => {
+  // Posts move, like "Move to folder" in the bar. "Add to folder" there keeps them in the old one too.
+  dropZone(row, (e) => (dragged ? dropRule(group, e) : { text: "Move to this folder", run: (data) => {
     const posts = data.getData("text/plain");
-    if (/^\[[\d,]+\]$/.test(posts)) place(JSON.parse(posts), group.id, runbooks());
+    if (/^\[[\d,]+\]$/.test(posts)) place(JSON.parse(posts), group.id, true);
   } }));
 }
 
