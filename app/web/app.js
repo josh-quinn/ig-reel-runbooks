@@ -171,8 +171,11 @@ async function load() {
   try {
     const query = new URLSearchParams({ q: state.text, type: state.kind, group: state.group });
     const list = unmade() ? `/api/unmade?which=${state.group}&` : `/api/${state.section}?`;
-    const [posts, groups] = await Promise.all([api(`${list}${query}`), api(`/api/groups?section=${state.section}`)]);
+    // A conversation shows which posts are in their proposed folders, and an undo changes that too.
+    const talk = state.asking && state.talk?.id;
+    const [posts, groups, asked] = await Promise.all([api(`${list}${query}`), api(`/api/groups?section=${state.section}`), talk && api(`/api/asked/${talk}`)]);
     if (mine !== loading) return; // a newer search has started
+    if (asked && state.talk?.id === talk) state.talk = asked;
     state.all = posts;
     state.posts = showsRunbooks() ? filtered(posts) : posts;
     state.groups = groups.groups;

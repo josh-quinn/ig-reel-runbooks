@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const TOP_LEVEL: usize = 12;
 pub const LEVELS: usize = 3;
 pub const POSTS: usize = 4;
-const NAME: usize = 60;
+pub const NAME: usize = 60;
 const CATCH_ALL: [&str; 10] = [
     "misc",
     "miscellaneous",

@@ -72,6 +72,8 @@ Counts, dates and durations use tabular figures.
   parts of the answer 20px apart, and under each its sources as soft cards with a 48 by 64px picture, at least 220px wide. The open source has
   a 2px ink ring. A small grey label marks what is not from the library. The field for the next question comes last, in a soft 12px box.
 * **Dialogs:** 512px (384px for one field) over a 35% black backdrop; one primary action, bottom right.
+* **Folder from Ask AI:** a bordered 12px card in the answer: folder path, whether it is new, the posts with a 16px checkbox each, one ink button that
+  names what it does. A post that is in the folder has a check mark in place of its checkbox.
 * **Messages:** ink strip above the floating bar. Every folder change offers Undo there instead of asking first.
 * **Icons:** Material Symbols Outlined, 16px, or 15px inside buttons.
 

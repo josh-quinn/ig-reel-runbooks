@@ -912,9 +912,7 @@ impl Db {
         self.edit(&format!("{verb} {} {many}{tail}", posts.len()), |tx| {
             for &post in posts {
                 if only {
-                    let sql = "DELETE FROM membership WHERE post_id = ?
-                         AND group_id IN (SELECT id FROM groups WHERE section = ?)";
-                    tx.execute(sql, params![post, section])?;
+                    take_out(tx, post, &section)?;
                 }
                 for &group in remove {
                     tx.execute(
@@ -923,11 +921,31 @@ impl Db {
                     )?;
                 }
                 for &group in add {
-                    tx.execute(
-                        "INSERT OR REPLACE INTO membership VALUES (?, ?, 'owner')",
-                        [post, group],
-                    )?;
+                    tx.execute(OWNERS, [post, group])?;
                 }
+            }
+            Ok(())
+        })
+    }
+
+    /// Puts posts in the folder with this path and makes what is missing of it, as one change. `only` takes them out of every
+    /// other folder of the section.
+    pub fn put(&mut self, posts: &[i64], section: Section, path: &str, only: bool) -> Result<()> {
+        for post in posts {
+            self.post(*post)?;
+        }
+        let verb = if only { "Moved" } else { "Added" };
+        let name = section.name();
+        let many = &name[..name.len() - usize::from(posts.len() == 1)];
+        let short = path.rsplit(SEPARATOR).next().unwrap_or(path);
+        let label = format!("{verb} {} {many} to {short}", posts.len());
+        self.edit(&label, |tx| {
+            let group = folder_at(tx, section, path)?;
+            for &post in posts {
+                if only {
+                    take_out(tx, post, name)?;
+                }
+                tx.execute(OWNERS, [post, group])?;
             }
             Ok(())
         })
@@ -1072,7 +1090,7 @@ impl Db {
                     continue;
                 }
                 tx.execute(LOOKED_AT, [post])?;
-                let into = folder_at(tx, &path)?;
+                let into = folder_at(tx, Section::Posts, &path)?;
                 let sql = "INSERT OR IGNORE INTO membership VALUES (?, ?, 'ai')";
                 changed += tx.execute(sql, [post, into])?;
             }
@@ -1333,26 +1351,31 @@ fn paths(conn: &Connection, section: Section) -> Result<HashMap<i64, String>> {
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The folder of posts with this path. What is missing of it is made.
-fn folder_at(tx: &Transaction, path: &str) -> Result<i64> {
-    if let Some((id, _)) = paths(tx, Section::Posts)?
-        .into_iter()
-        .find(|(_, p)| p == path)
-    {
+const OWNERS: &str = "INSERT OR REPLACE INTO membership VALUES (?, ?, 'owner')";
+
+fn take_out(tx: &Transaction, post: i64, section: &str) -> Result<()> {
+    let sql = "DELETE FROM membership WHERE post_id = ? AND group_id IN (SELECT id FROM groups WHERE section = ?)";
+    tx.execute(sql, params![post, section])?;
+    Ok(())
+}
+
+/// The folder of the section with this path. What is missing of it is made.
+fn folder_at(tx: &Transaction, section: Section, path: &str) -> Result<i64> {
+    if let Some((id, _)) = paths(tx, section)?.into_iter().find(|(_, p)| p == path) {
         return Ok(id);
     }
     let mut parent: Option<i64> = None;
     for name in path.split(SEPARATOR) {
-        let sql = "SELECT id FROM groups WHERE parent_id IS ? AND name = ? AND section = 'posts'";
+        let sql = "SELECT id FROM groups WHERE parent_id IS ? AND name = ? AND section = ?";
         let known = tx
-            .query_row(sql, params![parent, name], |r| r.get(0))
+            .query_row(sql, params![parent, name, section.name()], |r| r.get(0))
             .optional()?;
         parent = Some(match known {
             Some(id) => id,
             None => {
                 let id = unused_group_id(tx)?;
-                let sql = "INSERT INTO groups (id, name, parent_id) VALUES (?, ?, ?)";
-                tx.execute(sql, params![id, clean(name)?, parent])?;
+                let sql = "INSERT INTO groups (id, name, parent_id, section) VALUES (?, ?, ?, ?)";
+                tx.execute(sql, params![id, clean(name)?, parent, section.name()])?;
                 id
             }
         });

@@ -143,9 +143,16 @@
     later(4, current(() => {
       let talk = state.talks.find((t) => t.id === conversation);
       if (!talk) state.talks.unshift(talk = { id: state.nextId++, turns: [] });
-      talk.turns.push({ question, enough: true, asked_at: Math.floor(Date.now() / 1000), used: used(2, 15800, 940), parts: found.length ? [
+      const filing = /\bfolder\b/i.test(question) && found.length > 0;
+      const turn = { id: state.nextId++, question, enough: true, filing, changes: [], asked_at: Math.floor(Date.now() / 1000), used: used(2, 15800, 940), parts: found.length ? [
         { text: "These saved posts fit your question.", sources: found },
-        { text: "This is a prepared demo answer. In the app, your own Claude account reads the posts and writes it.", sources: [] }] : [] });
+        { text: "This is a prepared demo answer. In the app, your own Claude account reads the posts and writes it.", sources: [] }] : [] };
+      if (filing) {
+        const called = question.match(/(?:called|named)\s+["']?([^"'.?]+?)["']?(?:\s+with\b.*)?$/i)?.[1];
+        turn.parts = [{ text: "This is a prepared demo answer. In the app, Claude picks the posts that you mean.", sources: [] }];
+        turn.changes = [{ section: "posts", path: called ?? "My collection", moves: false, cut: false, sources: found }];
+      }
+      talk.turns.push(turn);
       Object.assign(run, { running: false, answered: true, conversation: talk.id });
     }));
     return {};
@@ -186,8 +193,23 @@
     if (path === "/api/asked") {
       return state.talks.map(({ id, turns }) => ({ id, question: turns[0].question, questions: turns.length, asked_at: turns.at(-1).asked_at }));
     }
+    if (path === "/api/asked/apply") {
+      const change = state.talks.flatMap((t) => t.turns).find((t) => t.id === body.question).changes[body.change];
+      remember(`Added ${body.posts.length} posts to ${change.path}`);
+      let folder = state.groups.find((g) => g.name === change.path && g.parent === null);
+      if (!folder) state.groups = [...state.groups, folder = { id: state.nextId++, name: change.path, parent: null, icon: null }];
+      for (const id of body.posts) state.here.set(id, [...new Set([...(state.here.get(id) ?? []), folder.id])]);
+      return {};
+    }
     if (path.startsWith("/api/asked/delete/")) { state.talks = state.talks.filter((t) => t.id !== Number(last)); return {}; }
-    if (path.startsWith("/api/asked/")) return structuredClone(state.talks.find((t) => t.id === Number(last)) ?? null);
+    if (path.startsWith("/api/asked/")) {
+      const talk = structuredClone(state.talks.find((t) => t.id === Number(last)) ?? null);
+      for (const change of talk?.turns.flatMap((t) => t.changes) ?? []) {
+        change.folder = state.groups.find((g) => g.name === change.path && g.parent === null)?.id ?? null;
+        change.placed = change.sources.map((s) => s.id).filter((id) => (state.here.get(id) ?? []).includes(change.folder));
+      }
+      return talk;
+    }
     if (path === "/api/import") return upload();
     if (path === "/api/organise") return organise() ?? {};
     if (path === "/api/tidy" && query.get("section") === "runbooks") {

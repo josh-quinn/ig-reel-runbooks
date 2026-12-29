@@ -101,6 +101,14 @@ struct Ask {
     text: String,
 }
 
+/// What to do of a change that an answer proposed.
+#[derive(Deserialize)]
+struct Apply {
+    question: i64,
+    change: usize,
+    posts: Vec<i64>,
+}
+
 #[derive(Deserialize)]
 struct Question {
     question: String,
@@ -500,6 +508,15 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         }
         ("POST", "/api/ask/stop") => {
             worker.asker.stop();
+            ok(json!({}))
+        }
+        ("POST", "/api/asked/apply") => {
+            let Apply {
+                question,
+                change,
+                posts,
+            } = serde_json::from_str(request.body)?;
+            db.apply_change(question, change, &posts)?;
             ok(json!({}))
         }
         ("POST", path) if path.starts_with("/api/asked/delete/") => {

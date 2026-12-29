@@ -39,6 +39,11 @@ by itself is marked "Not from your library". Follow-up questions continue the co
 them. A question is two requests to Claude: one for search words, one for the answer from the up to 45 posts that the app found with
 them. In tries with 1,800 posts this took 10 to 30 seconds. Asking changes nothing in your library.
 
+You can also ask for a folder in words: "create a folder called Alps hikes with these", "add the second and third to Dolomites", "put everything
+about bread in a new folder inside Food". The answer then shows the folder and the posts, up to 120 of them. Untick what does not belong and
+press the button; only then does something change, and one Undo takes it back. "Move" takes posts out of their old folders, "add" does not.
+A top-level folder that has folders inside it gets no posts itself, so Claude picks or proposes one inside it.
+
 **Making runbooks.** "Not made yet" lists the saved videos without a runbook. Select some, or press "Make runbooks" for the
 newest. The app runs reel-runbooks to download and transcribe each video, a small Claude model writes the text, and
 reel-runbooks checks it and deletes the video. On reels of up to a minute this took half a minute each and cost about $0.002.

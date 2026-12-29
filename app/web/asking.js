@@ -1,7 +1,7 @@
 // Questions to the whole library: the view with its conversations, answers and sources. Uses the helpers of app.js.
 "use strict";
 
-const EXAMPLES = ["Find hikes I saved", "Give me 5 ideas for a date", "What can I cook in 20 minutes?", "Plan a creative weekend at home"];
+const EXAMPLES = ["Find hikes I saved", "Give me 5 ideas for a date", "What can I cook in 20 minutes?", "Make a folder with my hikes"];
 
 const asking = () => state.ai.asking ?? { running: false };
 // Whether the question being worked on, or the last one, belongs to the conversation on screen.
@@ -142,17 +142,58 @@ function markSource() {
 
 const cites = (sources) => h("div", { className: "cites", role: "group", ariaLabel: "From your library" }, ...sources.map(sourceCard));
 
-function turn({ question, parts, enough, asked_at, used }) {
+/* Posts to put in a folder. Nothing happens until the owner presses the button. */
+
+// The posts that the owner unticked, for each proposed change.
+const unpicked = new Map();
+
+function changeCard(turnId, change, index) {
+  const { path, folder, moves, section, sources, placed, cut } = change;
+  const key = `${turnId} ${index}`;
+  const off = unpicked.get(key) ?? unpicked.set(key, new Set()).get(key);
+  const open = sources.filter((s) => !placed.includes(s.id));
+  const chosen = open.filter((s) => !off.has(s.id));
+  const word = section === "runbooks" ? "runbook" : "post";
+  const label = `${moves ? "Move" : "Add"} ${plural(chosen.length, word)}`;
+  const toggle = (id) => { off.has(id) ? off.delete(id) : off.add(id); drawAsk(); };
+  return h("section", { className: "change", ariaLabel: `Folder ${path}` },
+    h("h3", {}, icon("folder_open"), h("span", {}, path), folder === null && tag("New folder")),
+    open.length > 0 && h("p", { className: "little" }, moves ? "They leave the folders they are in now." : "They also stay in the folders they are in now.",
+      cut && " Chosen from the best matches, so there can be more."),
+    h("div", { className: "cites" }, ...sources.map((source) => h("div", { className: "pick" },
+      placed.includes(source.id) ? icon("check", "in") : h("input", {
+        type: "checkbox", checked: !off.has(source.id), ariaLabel: titleOf(source), "data-key": `pick ${key} ${source.id}`, onchange: () => toggle(source.id) }),
+      sourceCard(source)))),
+    h("div", { className: "change-foot" },
+      (chosen.length > 0 || !placed.length) && h("button", { className: "primary", disabled: !chosen.length, "data-key": `apply ${key}`,
+        onclick: () => applyChange(turnId, index, chosen.map((s) => s.id), `${moves ? "Moved" : "Added"} ${plural(chosen.length, word)} to ${path}.`) },
+      folder === null ? `Create folder and ${label.toLowerCase()}` : label),
+      placed.length > 0 && h("p", { className: "little", role: "status" }, open.length ? `${placed.length} of ${plural(sources.length, word)} already there` : `${plural(placed.length, word)} in this folder`),
+      folder !== null && h("button", { className: "soft", "data-key": `show ${key}`, onclick: () => showFolder(section, folder) }, "Open folder")));
+}
+
+async function applyChange(question, index, posts, text) {
+  await change("/api/asked/apply", { question, change: index, posts }, () => text);
+}
+
+async function showFolder(section, folder) {
+  history.pushState({}, ""); // Back returns to the conversation.
+  Object.assign(state, { talk: null, question: "" });
+  await openSection(section, { ...Object.fromEntries(["text", "kind", "type", "tag", "date"].map((key) => [key, ""])), open: null, group: String(folder) });
+}
+
+function turn({ id, question, parts, changes = [], filing, enough, asked_at, used }) {
   const plain = parts.map((p) => p.text).join("\n\n");
   return h("section", { className: "turn" },
     h("h2", { tabIndex: -1, title: day(asked_at) }, question),
-    !parts.length && h("p", { className: "little" }, "Nothing in your library fits this. Try other words, or ask about something broader."),
-    parts.length > 0 && !enough && h("p", { className: "little" }, "Your library holds little about this."),
+    !parts.length && !changes.length && h("p", { className: "little" }, "Nothing in your library fits this. Try other words, or ask about something broader."),
+    parts.length > 0 && !enough && !changes.length && h("p", { className: "little" }, "Your library holds little about this."),
     ...parts.map((part, i) => h("div", { className: "part" },
       // An opening remark that nothing was found needs no such mark.
-      !part.sources.length && (enough || i > 0) && h("p", { className: "label" }, "Not from your library"),
+      !part.sources.length && !filing && (enough || i > 0) && h("p", { className: "label" }, "Not from your library"),
       h("div", { className: "answer" }, ...markdown(part.text)),
       part.sources.length > 0 && cites(part.sources))),
+    ...changes.map((change, i) => changeCard(id, change, i)),
     parts.length > 0 && h("div", {}, h("button", { className: "soft", "data-key": `copy ${question}`, onclick: () => copy(plain) }, icon("content_copy"), "Copy answer")),
     usedLine(used));
 }
@@ -185,7 +226,7 @@ function drawAsk() {
       talk && h("button", { className: "soft", onclick: () => openAsk() }, icon("add"), "New question"),
       talk && h("button", { className: "soft", onclick: () => forget(talk) }, "Delete")),
     !talk && !(mine && now.running) && h("div", { className: "reading-title" }, h("h2", {}, "Ask your library"),
-      h("p", {}, "Ask in your own words. Claude looks through your posts and runbooks and shows which ones the answer comes from.")),
+      h("p", {}, "Ask in your own words. Claude looks through your posts and runbooks and shows which ones the answer comes from. It can also suggest a folder for them, which you check first.")),
     ...(talk?.turns ?? []).map(turn),
     mine && now.running && runningTurn(now),
     mine && now.ended && h("p", { className: "error", role: "alert" }, `No answer: ${now.ended}`),

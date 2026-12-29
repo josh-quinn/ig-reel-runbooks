@@ -572,6 +572,15 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 .progress { display: flex; align-items: center; gap: 10px; color: var(--on-surface-variant); }
 .progress p { flex: 1; }
 .cites { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 8px; }
+.change { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--surface-high); border-radius: 12px; }
+.change h3 { display: flex; align-items: center; gap: 8px; min-width: 0; font: 600 15px/20px var(--sans); }
+.change h3 span:not(.tag) { min-width: 0; overflow-wrap: anywhere; }
+.change h3 .tag { flex: none; }
+.pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+.pick > .in { flex: none; width: 16px; height: 16px; }
+.pick .source { flex: 1; }
+.change-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .source { justify-content: flex-start; gap: 10px; min-width: 0; height: auto; padding: 6px; border-radius: 8px; background: var(--surface-low); text-align: left; white-space: normal; }
 .source:hover { background: var(--surface-high); }
 .source[aria-current="true"] { box-shadow: 0 0 0 2px var(--primary); }
