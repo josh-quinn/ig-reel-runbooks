@@ -2,8 +2,9 @@
 //! searches with them, and Claude then answers from what was found. It never changes the library.
 
 use crate::ai::{self, RULES};
+use crate::claude::{Claude, Usage};
 use crate::config::Config;
-use crate::db::{Post, Section, rows};
+use crate::db::{Post, Section, rows, usage_from, usage_text};
 use crate::{Result, db::Db};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,8 @@ pub struct Asking {
     pub answered: bool,
     /// Why it has no answer.
     pub ended: Option<String>,
+    /// What a question without an answer used. An answer keeps its own.
+    pub used: Option<Usage>,
 }
 
 /// A post as the page shows it, with the title of its runbook if it has one.
@@ -105,6 +108,7 @@ struct Turn {
     question: String,
     answer: Answer,
     asked_at: i64,
+    used: Option<Usage>,
 }
 
 impl Asker {
@@ -149,7 +153,8 @@ impl Asker {
         };
         let own = self.clone();
         std::thread::spawn(move || {
-            let done = own.answer(&mut db, &question, conversation);
+            let claude = Claude::new(&own.config, &own.config.ai_model);
+            let done = own.answer(&mut db, &claude, &question, conversation);
             let mut state = own.state();
             state.status.running = false;
             match done {
@@ -159,7 +164,10 @@ impl Asker {
                 }
                 // Ending it on purpose is no failure.
                 Err(_) if state.stop => {}
-                Err(why) => state.status.ended = Some(why.to_string()),
+                Err(why) => {
+                    state.status.ended = Some(why.to_string());
+                    state.status.used = claude.used();
+                }
             }
         });
         Ok(())
@@ -169,16 +177,18 @@ impl Asker {
         self.state().stop = true;
     }
 
-    fn ask(&self, input: &Value, schema: Value) -> Result<Value> {
-        let models = (
-            self.config.ai_command.as_str(),
-            self.config.ai_model.as_str(),
-        );
-        ai::ask(models, RULES, input, Some(schema), || self.state().stop)
+    fn ask(&self, claude: &Claude, input: &Value, schema: Value) -> Result<Value> {
+        claude.ask(RULES, input, Some(schema), || self.state().stop)
     }
 
     /// Returns the conversation that holds the answer.
-    fn answer(&self, db: &mut Db, question: &str, conversation: Option<i64>) -> Result<i64> {
+    fn answer(
+        &self,
+        db: &mut Db,
+        claude: &Claude,
+        question: &str,
+        conversation: Option<i64>,
+    ) -> Result<i64> {
         let turns = conversation.map_or(Ok(Vec::new()), |id| db.turns(id))?;
         let recent = &turns[turns.len().saturating_sub(EARLIER)..];
         let earlier: Vec<Value> = recent
@@ -194,6 +204,7 @@ impl Asker {
         names.dedup();
         let strings = json!({"type": "array", "items": {"type": "string"}});
         let terms: Terms = serde_json::from_value(self.ask(
+            claude,
             &json!({"task": SEARCH, "question": question, "earlier": earlier, "folders": names}),
             json!({"type": "object", "required": ["terms", "folders"],
                    "properties": {"terms": strings, "folders": strings}}),
@@ -213,7 +224,7 @@ impl Asker {
         let shown = db.sources(&ids[..ids.len().min(SHOWN)])?;
         self.state().status.found = Some(shown);
         if ids.is_empty() {
-            return db.keep_answer(conversation, question, &Answer::default());
+            return db.keep_answer(conversation, question, &Answer::default(), claude.used());
         }
         let paths: HashMap<i64, &str> = folders.iter().map(|(id, p)| (*id, p.as_str())).collect();
         let mut saved = Vec::new();
@@ -221,6 +232,7 @@ impl Asker {
             saved.push(db.describe(row, *id, &paths)?);
         }
         let reply: Reply = serde_json::from_value(self.ask(
+            claude,
             &json!({"task": ANSWER, "question": question, "earlier": earlier, "saved": saved}),
             json!({"type": "object", "required": ["parts", "enough"], "properties": {
                 "enough": {"type": "boolean"},
@@ -234,7 +246,7 @@ impl Asker {
         if self.state().stop {
             return Err("Stopped.".into());
         }
-        db.keep_answer(conversation, question, &answer)
+        db.keep_answer(conversation, question, &answer, claude.used())
     }
 }
 
@@ -390,7 +402,7 @@ impl Db {
 
     fn turns(&self, conversation: i64) -> Result<Vec<Turn>> {
         let mut statement = self.conn.prepare(
-            "SELECT question, answer, asked_at FROM questions WHERE conversation = ? ORDER BY id",
+            "SELECT question, answer, asked_at, used FROM questions WHERE conversation = ? ORDER BY id",
         )?;
         let found = statement.query_map([conversation], |r| {
             let answer: String = r.get(1)?;
@@ -398,6 +410,7 @@ impl Db {
                 question: r.get(0)?,
                 answer: serde_json::from_str(&answer).unwrap_or_default(),
                 asked_at: r.get(2)?,
+                used: usage_from(r.get(3)?),
             })
         })?;
         let turns: Vec<Turn> = found.collect::<rusqlite::Result<_>>()?;
@@ -413,14 +426,16 @@ impl Db {
         conversation: Option<i64>,
         question: &str,
         answer: &Answer,
+        used: Option<Usage>,
     ) -> Result<i64> {
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO questions (conversation, question, answer) VALUES (?, ?, ?)",
+            "INSERT INTO questions (conversation, question, answer, used) VALUES (?, ?, ?, ?)",
             params![
                 conversation.unwrap_or(0),
                 question,
-                serde_json::to_string(answer)?
+                serde_json::to_string(answer)?,
+                usage_text(used)?,
             ],
         )?;
         let id = match conversation {
@@ -460,7 +475,7 @@ impl Db {
             }
             turns.push(
                 json!({"question": turn.question, "enough": turn.answer.enough, "parts": parts,
-                              "asked_at": turn.asked_at}),
+                              "asked_at": turn.asked_at, "used": turn.used}),
             );
         }
         Ok(json!({"id": id, "turns": turns}))
@@ -478,6 +493,7 @@ mod tests {
     use super::*;
     use crate::ai::tests::setup;
     use crate::ai::{Job, Worker};
+    use crate::claude::tests::spent;
     use crate::runbooks::tests as made;
     use std::path::Path;
     use std::time::Duration;
@@ -602,6 +618,43 @@ mod tests {
         assert_eq!(db.undo_label().unwrap(), None);
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--tools\n\n") && !args.contains("cook"));
+    }
+
+    #[test]
+    fn says_what_a_question_used_with_both_requests() {
+        let with = |mut reply: Value, input, output| {
+            reply["modelUsage"] = spent(input, output);
+            format!("echo '{reply}'")
+        };
+        let words = json!({"structured_output": {"terms": ["noodles"], "folders": []}});
+        let answer = json!({"structured_output": {"enough": true, "parts": [{"text": "Miso", "rows": [0]}]}});
+        let (db, worker, _) = library(
+            "ask-used",
+            &with(words.clone(), 1000, 50),
+            &with(answer, 9000, 300),
+        );
+        worker.asker.start("Dinner?", None).unwrap();
+        let id = finish(&worker).conversation.unwrap();
+        let used = &db.conversation(id).unwrap()["turns"][0]["used"];
+        assert_eq!(
+            (&used["input"], &used["output"]),
+            (&json!(10_000), &json!(350))
+        );
+        assert_eq!(
+            (&used["requests"], &used["model"]),
+            (&json!(2), &json!("claude-sonnet-5-6"))
+        );
+        // Without an answer it says so with the failure.
+        let failure = json!({"is_error": true, "result": "limit"});
+        let (_, worker, _) = library(
+            "ask-used-fail",
+            &with(words, 1000, 50),
+            &with(failure, 9000, 0),
+        );
+        worker.asker.start("Dinner?", None).unwrap();
+        let status = finish(&worker);
+        assert!(status.ended.is_some());
+        assert_eq!(status.used.unwrap().input, 10_000);
     }
 
     #[test]

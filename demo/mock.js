@@ -120,12 +120,15 @@
         const post = all.get(id);
         const first = (post.caption || "This post").split("\n")[0];
         const summary = data.runbook[id]?.runbook.summary ?? `Post by ${post.creator}: ${first}`;
-        (state.results[id] ||= []).unshift({ id: state.nextId++, label, prompt: text || label, transcript: false,
+        (state.results[id] ||= []).unshift({ id: state.nextId++, label, prompt: text || label, transcript: false, used: used(1, 1900, 420),
           created_at: Math.floor(Date.now() / 1000), text: `${label}\n\n${summary}\n\nThis is a prepared demo answer. In the app, your own Claude account writes it.` });
         state.status.prompts = state.status.prompts.filter(([p, l]) => p !== id || l !== label);
       });
     }
   }
+
+  // About what the app reports for such an answer.
+  const used = (requests, input, output) => ({ model: "claude-sonnet-5-6", effort: "medium", requests, input, cached: 0, output });
 
   // Finds posts that hold a longer word of the question. The app lets Claude choose the words and write the answer.
   function ask({ question, conversation }) {
@@ -140,7 +143,7 @@
     later(4, current(() => {
       let talk = state.talks.find((t) => t.id === conversation);
       if (!talk) state.talks.unshift(talk = { id: state.nextId++, turns: [] });
-      talk.turns.push({ question, enough: true, asked_at: Math.floor(Date.now() / 1000), parts: found.length ? [
+      talk.turns.push({ question, enough: true, asked_at: Math.floor(Date.now() / 1000), used: used(2, 15800, 940), parts: found.length ? [
         { text: "These saved posts fit your question.", sources: found },
         { text: "This is a prepared demo answer. In the app, your own Claude account reads the posts and writes it.", sources: [] }] : [] });
       Object.assign(run, { running: false, answered: true, conversation: talk.id });

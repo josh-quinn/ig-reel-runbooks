@@ -458,6 +458,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 #suggestions { max-height: 45vh; overflow-y: auto; }
 #suggestions > div { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px 22px; border-top: 1px solid var(--surface-high); }
 #suggestions p { font: 500 12px/16px var(--sans); overflow-wrap: anywhere; }
+#suggestions > .used { padding: 0 12px 12px 22px; font-weight: 400; }
 #suggestions > div > div { display: flex; align-items: center; gap: 6px; }
 #undo { flex: none; padding: 0 12px; }
 #undo:not(:empty) { padding: 8px 12px; border-top: 1px solid var(--surface-high); }
@@ -565,6 +566,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 .turn + .turn { padding-top: 24px; border-top: 1px solid var(--surface-high); }
 .turn h2 { scroll-margin-top: 64px; outline: none; font: 700 20px/28px var(--display); letter-spacing: -0.5px; overflow-wrap: anywhere; }
 .turn .part { display: flex; flex-direction: column; gap: 10px; }
+.used { color: var(--on-surface-variant); font: 400 12px/16px var(--sans); overflow-wrap: anywhere; }
+.last-run { display: flex; flex-wrap: wrap; gap: 4px; }
 .little { color: var(--on-surface-variant); font: 400 14px/22px var(--sans); }
 .progress { display: flex; align-items: center; gap: 10px; color: var(--on-surface-variant); }
 .progress p { flex: 1; }

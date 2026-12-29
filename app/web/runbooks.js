@@ -241,6 +241,7 @@ function drawReading() {
     status.errors[runbook.id] && h("p", { className: "error", role: "alert" }, status.errors[runbook.id]),
     writing && h("div", { className: "result running", role: "status" }, "Claude is writing a fuller version. The original stays.", h("button", { onclick: stop }, "Stop")),
     results.length > 0 && versions(results, fuller),
+    fuller && usedLine(fuller.used),
     fuller && h("div", { className: "version" },
       h("h3", {}, title.replace(/^#+\s*|\*\*/g, "")),
       h("button", { onclick: () => copy(fuller.text) }, "Copy"),

@@ -38,11 +38,12 @@ function reelRow(post) {
 
 function unmadeHeading() {
   const [name, , text] = UNMADE[state.group];
-  const { ended } = state.ai.making;
+  const { ended, used, queue } = state.ai.making;
   return h("div", { className: "heading unmade" },
     h("h2", {}, name, h("span", { className: "muted" }, plural(state.posts.length, "video"))),
     h("p", { className: "muted" }, text),
-    ended && h("p", { className: "error", role: "status" }, ended));
+    ended && h("p", { className: "error", role: "status" }, ended),
+    used && h("div", { className: "last-run" }, h("p", { className: "used" }, queue.length ? "This run so far:" : "The last run:"), usedLine(used)));
 }
 
 function unmadeNav() {

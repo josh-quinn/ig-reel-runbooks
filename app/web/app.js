@@ -885,6 +885,15 @@ function promptSection(post, results) {
     ...results.map((r) => resultCard(post, r, r === shown, run)));
 }
 
+// What Claude used for an answer. Older answers and requests that ended early have no numbers.
+function usedText(used) {
+  if (!used) return "Model and tokens were not reported.";
+  const model = used.model.split(", ").map((name) => name.replace(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/, (_, family, major, minor) =>
+    `${family[0].toUpperCase()}${family.slice(1)} ${[major, minor].filter(Boolean).join(".")}`)).join(", ");
+  return `${model}, ${used.effort} effort. ${plural(used.input, "token")} in, ${used.output.toLocaleString()} out.`;
+}
+const usedLine = (used) => h("p", { className: "used", title: used ? `${plural(used.requests, "request")} to Claude. ${plural(used.cached, "token")} of the input came from its cache.` : "" }, usedText(used));
+
 function resultCard(post, result, isOpen, run) {
   const [title, ...lines] = result.text.split("\n");
   return h("details", { className: "result", open: isOpen },
@@ -893,6 +902,7 @@ function resultCard(post, result, isOpen, run) {
     result.label === "Custom" && h("p", { className: "comment" }, `You asked: ${result.prompt}`),
     h("div", { className: "answer" }, ...markdown(lines.join("\n"))),
     post.kind === "video" && !result.transcript && h("p", { className: "comment" }, "Made from the caption and comments. No video transcript was used."),
+    usedLine(result.used),
     h("footer", {},
       h("button", { onclick: () => copy(result.text) }, "Copy"),
       h("button", { onclick: () => run(result.label === "Custom" ? "" : result.label, result.prompt) }, "Run again"),

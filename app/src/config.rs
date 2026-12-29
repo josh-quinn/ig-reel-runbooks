@@ -10,6 +10,8 @@ port: 8737
 # Claude Code, used for prompts and suggestions. It runs with no tools.
 ai_command: claude
 ai_model: sonnet
+# How hard Claude thinks: low, medium, high, xhigh or max. More takes longer and uses more tokens.
+ai_effort: medium
 # Writes new runbooks. A small model does this well for about a tenth of the price.
 runbook_model: haiku
 # reel-runbooks, which downloads, transcribes and keeps the runbooks.
@@ -21,6 +23,8 @@ videos_dir:
 update_command:
 ";
 
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 #[derive(Clone)]
 pub struct Config {
     pub data_dir: PathBuf,
@@ -28,6 +32,7 @@ pub struct Config {
     pub port: u16,
     pub ai_command: String,
     pub ai_model: String,
+    pub ai_effort: String,
     pub runbook_model: String,
     pub runbooks_command: String,
     pub transcribe_command: String,
@@ -59,6 +64,10 @@ impl Config {
                 .or_else(|| setting(DEFAULT, key))
                 .unwrap_or_default()
         };
+        let effort = value("ai_effort");
+        if !EFFORTS.contains(&effort.as_str()) {
+            return Err(format!("ai_effort has to be one of: {}.", EFFORTS.join(", ")).into());
+        }
         let videos = value("videos_dir");
         let data_dir = path(value("data_dir"))?;
         let database = match value("database") {
@@ -71,6 +80,7 @@ impl Config {
             port: value("port").parse()?,
             ai_command: value("ai_command"),
             ai_model: value("ai_model"),
+            ai_effort: effort,
             runbook_model: value("runbook_model"),
             runbooks_command: value("runbooks_command"),
             transcribe_command: value("transcribe_command"),
@@ -125,6 +135,7 @@ impl Config {
             port: 0,
             ai_command: "/nonexistent/ai".into(),
             ai_model: String::new(),
+            ai_effort: "medium".into(),
             runbook_model: String::new(),
             runbooks_command: "/nonexistent/runbooks".into(),
             transcribe_command: String::new(),
@@ -148,9 +159,22 @@ mod tests {
         let config = Config::load(&root).unwrap();
         assert_eq!(config.port, 9000);
         assert_eq!(config.ai_command, "claude");
+        assert_eq!(config.ai_effort, "medium");
         assert_eq!(config.videos_dir, None);
         assert!(config.data_dir.ends_with("development/reel-runbooks-data"));
         assert_eq!(std::fs::read_to_string(file).unwrap(), "port: 9000\n");
+    }
+
+    #[test]
+    fn refuses_an_effort_that_claude_does_not_know() {
+        let root = crate::test_dir("config-effort");
+        Config::load(&root).unwrap();
+        let file = root.join("reel-runbooks/app.yaml");
+        std::fs::write(&file, "ai_effort: high\n").unwrap();
+        assert_eq!(Config::load(&root).unwrap().ai_effort, "high");
+        std::fs::write(&file, "ai_effort: hihg\n").unwrap();
+        let why = Config::load(&root).err().unwrap().to_string();
+        assert!(why.contains("low, medium, high"));
     }
 
     #[test]

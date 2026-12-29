@@ -385,9 +385,10 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             // Only what the sidebar says about each plan; the review asks for the rest.
             let plan = |section| -> Result<serde_json::Value> {
                 let stored = db.tidy_plan(section)?;
+                let used = db.plan_usage(section)?;
                 Ok(stored.map_or(
                     json!(null),
-                    |s| json!({"state": s.state, "reason": s.reason, "within": s.within}),
+                    |s| json!({"state": s.state, "reason": s.reason, "within": s.within, "used": used}),
                 ))
             };
             let plans =
@@ -797,7 +798,7 @@ mod tests {
             let body: serde_json::Value = serde_json::from_slice(&got.body).unwrap();
             (got.status, body)
         };
-        let state = json!({"state": "ready", "reason": null, "within": null});
+        let state = json!({"state": "ready", "reason": null, "used": null, "within": null});
         assert_eq!(
             send("GET", "/api/ai", "").1["plans"],
             json!({"posts": state, "runbooks": null})
@@ -892,8 +893,9 @@ mod tests {
             &["git"],
             "### Tab: Go",
         );
-        db.save_result(post.id, FULLER, "", "Longer", true).unwrap();
-        db.save_result(post.id, "Summary", "", "Short", true)
+        db.save_result(post.id, FULLER, "", "Longer", true, None)
+            .unwrap();
+        db.save_result(post.id, "Summary", "", "Short", true, None)
             .unwrap();
         let mut get = |url: &str| {
             let got = handle(&mut db, &worker, 8737, &request("GET", url, None, ""));

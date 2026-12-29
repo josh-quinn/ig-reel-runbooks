@@ -67,6 +67,10 @@ captions, and for folders that it splits also the creator, hashtags and start of
 sends title, summary and topics instead of caption and hashtags. A folder suggestion sends creator, type, the start of the caption
 and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
 
+**What AI used.** Every answer, plan, filing of posts and run of runbooks shows the model, the effort and the tokens in and out, as Claude Code
+reports them. Tokens in include those that Claude read from its cache; hover to see how many. The effort is the one from the settings, because
+Claude Code does not report it. A request that you stop, and answers from before this was added, have no numbers.
+
 **Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
 Redo, or Shift+Cmd+Z, brings an undone change back until you make a new one, also after a restart.
 Importing keeps that list: undoing an older change leaves the imported posts in place.
@@ -88,6 +92,7 @@ move, left and right close and open, `F2` rename.
 | `database` | the database of reel-runbooks | posts, folders and runbooks |
 | `port` | `8737` | |
 | `ai_command`, `ai_model` | `claude`, `sonnet` | |
+| `ai_effort` | `medium` | how hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` |
 | `runbook_model` | `haiku` | writes new runbooks |
 | `runbooks_command` | `reel-runbooks` | makes the runbooks and the prompt for a fuller one |
 | `transcribe_command` | none | takes a video path as its last argument, prints the words |

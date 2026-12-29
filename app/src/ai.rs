@@ -1,6 +1,7 @@
 //! Runs Claude Code with no tools: on one post, on batches of posts to suggest folders, or to plan the folder tree.
 
 use crate::asking::Asker;
+use crate::claude::{Claude, Usage};
 use crate::db::{Group, Post, Section};
 use crate::making::Maker;
 use crate::planning::{self, BATCH, Root};
@@ -78,6 +79,8 @@ pub struct Status {
     pub organising: Option<Progress>,
     pub errors: BTreeMap<i64, String>,
     pub organise_message: Option<String>,
+    /// What the last filing of posts used.
+    pub organise_used: Option<Usage>,
     pub tidying: Option<Tidying>,
 }
 
@@ -167,6 +170,7 @@ impl Worker {
                 }
                 state.status.organising = Some(Progress::default());
                 state.status.organise_message = None;
+                state.status.organise_used = None;
             }
             Job::Tidy { section, .. } => {
                 if state.status.tidying.is_some() {
@@ -207,12 +211,14 @@ impl Worker {
             } => self.answered(post, self.prompt(db, config, post, &label, &prompt)),
             Job::Develop { post } => self.answered(post, self.develop(db, config, post)),
             Job::Organise { posts, note } => {
-                let done = self.organise(db, config, &posts, &note);
+                let claude = Claude::new(config, &config.ai_model);
+                let done = self.organise(db, &claude, &posts, &note);
                 let mut state = self.state();
                 if state.stop {
                     return;
                 }
                 state.status.organising = None;
+                state.status.organise_used = claude.used();
                 state.status.organise_message = match done {
                     Ok(0) => Some("AI found nothing to change.".into()),
                     Ok(_) => None,
@@ -220,7 +226,13 @@ impl Worker {
                 };
             }
             Job::Tidy { section, run } => {
-                let done = self.tidy(db, config, section, run);
+                let done = begin(db, section, run).and_then(|stored| {
+                    let claude = Claude::new(config, &config.ai_model);
+                    let claude = claude.and_before(db.plan_usage(section)?);
+                    let done = self.tidy(db, &claude, section, stored);
+                    db.save_plan_usage(section, claude.used())?;
+                    done
+                });
                 let stopped = self.state().stop;
                 let kept = match done {
                     Ok(()) => db.plan_state(section, PlanState::Ready, None),
@@ -243,14 +255,7 @@ impl Worker {
     }
 
     /// Everything is saved as soon as it is there, so a run that ends early continues with what is missing.
-    fn tidy(&self, db: &Db, config: &Config, section: Section, run: Run) -> Result<()> {
-        if let Run::New { note, within } = run {
-            db.start_plan(section, &note, within)?;
-        }
-        db.plan_state(section, PlanState::Planning, None)?;
-        let stored = db
-            .tidy_plan(section)?
-            .ok_or("There is no plan to continue.")?;
+    fn tidy(&self, db: &Db, claude: &Claude, section: Section, stored: tidy::Stored) -> Result<()> {
         let all = tidy::present(&db.conn, section)?;
         let levels = tidy::levels(&all, stored.within);
         let root = stored.within.map(|id| Root { id, levels });
@@ -259,7 +264,7 @@ impl Worker {
             return Err("There are no folders to tidy.".into());
         }
         let posts = db.subjects(section)?;
-        let ask = |input: &Value, shape| self.ask(config, RULES, input, Some(shape));
+        let ask = |input: &Value, shape| self.ask(claude, RULES, input, Some(shape));
         let plan = match stored.plan {
             Some(plan) => plan,
             None => {
@@ -366,16 +371,17 @@ impl Worker {
         input: &Value,
         transcript: bool,
     ) -> Result<()> {
-        let answer = self.ask(config, &format!("{RULES}\n{ANSWER}"), input, None)?;
+        let claude = Claude::new(config, &config.ai_model);
+        let answer = self.ask(&claude, &format!("{RULES}\n{ANSWER}"), input, None)?;
         let answer = answer.as_str().unwrap_or_default().trim();
         if answer.is_empty() {
             return Err("Claude returned an empty answer. Try again.".into());
         }
-        db.save_result(id, label, prompt, answer, transcript)
+        db.save_result(id, label, prompt, answer, transcript, claude.used())
     }
 
     /// Suggests a folder for each post, from the folders there are. New ones come from a plan, see `tidy`.
-    fn organise(&self, db: &mut Db, config: &Config, ids: &[i64], note: &str) -> Result<usize> {
+    fn organise(&self, db: &mut Db, claude: &Claude, ids: &[i64], note: &str) -> Result<usize> {
         let groups = db.groups(Section::Posts)?;
         if groups.is_empty() {
             return Err("There are no folders yet. Make one first, then ask again.".into());
@@ -402,7 +408,7 @@ impl Worker {
         for (number, batch) in posts.chunks(BATCH).enumerate() {
             self.progress(number, total);
             let answer = self.ask(
-                config,
+                claude,
                 RULES,
                 &json!({
                     "task": "For each post choose the best folder from `allowed`. Use `move` when it belongs there \
@@ -465,61 +471,13 @@ impl Worker {
 
     fn ask(
         &self,
-        config: &Config,
+        claude: &Claude,
         system: &str,
         input: &Value,
         schema: Option<Value>,
     ) -> Result<Value> {
-        let models = (config.ai_command.as_str(), config.ai_model.as_str());
-        ask(models, system, input, schema, || self.state().stop)
+        claude.ask(system, input, schema, || self.state().stop)
     }
-}
-
-/// With a schema the answer is JSON of that shape, without one it is text.
-pub fn ask(
-    (command, model): (&str, &str),
-    system: &str,
-    input: &Value,
-    schema: Option<Value>,
-    stopped: impl Fn() -> bool,
-) -> Result<Value> {
-    let mut command = Command::new(command);
-    command.args([
-        "-p",
-        "--safe-mode",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--setting-sources",
-        "",
-        "--disable-slash-commands",
-        "--no-session-persistence",
-        "--output-format",
-        "json",
-        "--model",
-        model,
-        "--system-prompt",
-        system,
-    ]);
-    if let Some(schema) = &schema {
-        command.args(["--json-schema", &schema.to_string()]);
-    }
-    let output = run(command, input.to_string(), stopped)?;
-    let reply: Value = serde_json::from_str(&output)
-        .map_err(|_| format!("Claude gave no usable answer: {}", first_line(&output)))?;
-    // Newer versions print the whole conversation as a list; the result is its last entry.
-    let reply = match &reply {
-        Value::Array(entries) => entries.last().cloned().unwrap_or_default(),
-        _ => reply,
-    };
-    if reply["is_error"] == true {
-        let why = reply["result"].as_str().unwrap_or("unknown error");
-        return Err(format!("Claude stopped: {}", first_line(why)).into());
-    }
-    Ok(match schema {
-        Some(_) => reply["structured_output"].clone(),
-        None => reply["result"].clone(),
-    })
 }
 
 #[derive(Deserialize)]
@@ -542,6 +500,16 @@ fn comments(db: &Db, post: i64) -> Result<Vec<Value>> {
         .collect())
 }
 
+/// The plan to work on: a new one, or the one that is there.
+fn begin(db: &Db, section: Section, run: Run) -> Result<tidy::Stored> {
+    if let Run::New { note, within } = run {
+        db.start_plan(section, &note, within)?;
+    }
+    db.plan_state(section, PlanState::Planning, None)?;
+    let stored = db.tidy_plan(section)?;
+    Ok(stored.ok_or("There is no plan to continue.")?)
+}
+
 pub(crate) fn same(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
@@ -551,7 +519,7 @@ fn brief(post: &Post, length: usize) -> Value {
     json!({"id": post.id, "creator": post.creator, "kind": post.kind, "caption": caption})
 }
 
-fn first_line(text: &str) -> String {
+pub(crate) fn first_line(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or("no output");
     line.chars().take(200).collect()
 }
@@ -579,7 +547,7 @@ pub struct Output {
     pub err: String,
 }
 
-fn run(command: Command, input: String, stopped: impl Fn() -> bool) -> Result<String> {
+pub(crate) fn run(command: Command, input: String, stopped: impl Fn() -> bool) -> Result<String> {
     let name = command.get_program().to_string_lossy().into_owned();
     let Output { code, out, err } = output(command, input, TIMEOUT, stopped)?;
     // Claude reports its own errors as JSON on stdout, which the caller reads.
@@ -654,6 +622,7 @@ pub fn last_line(text: &str) -> &str {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::claude::tests::spent;
     use crate::db::Filter;
     use crate::{import, sample, test_dir};
     use std::os::unix::fs::PermissionsExt;
@@ -730,6 +699,39 @@ pub(crate) mod tests {
             input.contains("sesame oil"),
             "comments are part of the input"
         );
+    }
+
+    #[test]
+    fn a_saved_answer_says_what_it_used() {
+        let reply =
+            json!({"is_error": false, "result": "Miso noodles", "modelUsage": spent(900, 40)});
+        let (_, db, worker, dir) = setup("ai-used", &format!("echo '{reply}'"));
+        let post = db.posts(&Filter::default()).unwrap()[0].id;
+        ask(&worker, post, "Recipe");
+        assert!(finish(&worker).errors.is_empty());
+        let used = db.results(post).unwrap().remove(0).used.unwrap();
+        assert_eq!((used.input, used.output, used.requests), (900, 40, 1));
+        assert_eq!(
+            (&*used.model, &*used.effort),
+            ("claude-sonnet-5-6", "medium")
+        );
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains("--effort\nmedium\n"));
+    }
+
+    #[test]
+    fn filing_posts_says_what_it_used_and_not_when_it_is_unknown() {
+        let reply = |usage: Value| json!({"structured_output": {"posts": []}, "modelUsage": usage});
+        for (name, usage, expected) in [
+            ("ai-file-used", spent(700, 30), Some((700, 30))),
+            ("ai-file-unknown", Value::Null, None),
+        ] {
+            let (_, _, worker, _) = setup(name, &format!("echo '{}'", reply(usage)));
+            let (posts, note) = (vec![1, 2], String::new());
+            worker.add(Job::Organise { posts, note }).unwrap();
+            let used = finish(&worker).organise_used;
+            assert_eq!(used.map(|u| (u.input, u.output)), expected);
+        }
     }
 
     #[test]
@@ -847,8 +849,9 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
 
     #[test]
     fn a_tidy_that_hits_a_limit_continues_with_what_is_missing() {
-        let limit = r#"if [ $N -eq 3 ]; then echo '{"is_error":true,"result":"You have hit your session limit"}'; exit 1; fi"#;
-        let (_, mut db, worker, dir) = large("tidy-limit", limit);
+        let reply = json!({"is_error": true, "result": "You have hit your session limit", "modelUsage": spent(500, 10)});
+        let limit = format!("if [ $N -eq 3 ]; then echo '{reply}'; exit 1; fi");
+        let (_, mut db, worker, dir) = large("tidy-limit", &limit);
         let before = db.groups(Section::Posts).unwrap().len();
         tidy(&worker, Some("keep soup apart"));
         assert!(
@@ -867,6 +870,8 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
             Some("Claude stopped: You have hit your session limit")
         );
         assert_eq!(stored.sorted.len(), 80);
+        let used = |db: &Db| db.plan_usage(Section::Posts).unwrap().unwrap().input;
+        assert_eq!(used(&db), 500, "a failed request counts too");
         assert_eq!(db.groups(Section::Posts).unwrap().len(), before);
         assert_eq!(requests(&dir), ["plan", "sort", "sort", "sort"]);
         tidy(&worker, None);
@@ -877,6 +882,7 @@ echo '{{"structured_output":{{"posts":[{{"row":0,"to":"soup"}}]}}}}';; esac"#
             (PlanState::Ready, None, 200)
         );
         assert_eq!(stored.note, "keep soup apart");
+        assert_eq!(used(&db), 500, "continuing keeps the count");
         assert_eq!(
             requests(&dir).len(),
             4 + 3,

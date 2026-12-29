@@ -100,9 +100,11 @@ function drawSuggestions() {
     !tidying && gone && note("The folder of the waiting plan no longer exists", [button("Discard", discardPlan)], "error"),
     !tidying && !gone && plan?.state === "ready" && note(planned ? `${planned} is ready to review` : "The new folders are ready", [button("Review", () => openReview())]),
     !tidying && !gone && plan?.state === "failed" && note(`The plan is not finished. ${plan.reason}`, [button("Continue", continuePlan), button("Discard", discardPlan)], "error"),
+    !tidying && !gone && plan?.state === "failed" && plan.used && usedLine(plan.used),
     !runbooks() && !organising && status.organise_message && status.organise_message !== state.seen
       && note(status.organise_message, [button("Try again", () => organise("File unsorted posts")), button("Close", () => { state.seen = status.organise_message; drawSuggestions(); })], "error"),
     !runbooks() && !organising && proposals.length > 0 && note(`${plural(proposals.length, "post")} with a suggested folder`, [button("Review", review)]),
+    !runbooks() && !organising && status.organise_used && proposals.length > 0 && usedLine(status.organise_used),
     !runbooks() && !organising && fresh > 0 && note(`${plural(fresh, "new post")} to sort`, [button("Sort", () => organise("Sort new posts"))]));
 }
 
@@ -355,6 +357,7 @@ function drawReview() {
     h("div", { className: "review-head" },
       h("h2", { id: "review-title", tabIndex: -1 }, within ? `Review ${before[0].name}` : "Review the new folders"),
       h("p", {}, `${become()}${within ? "" : `, ${top} of them at the top level`}.${moving ? ` ${plural(moving, noun())} ${moving === 1 ? "is" : "are"} sorted one by one.` : ""} Untick what should stay as it is. You can undo it afterwards.`),
+      usedLine(state.ai.plans[state.section]?.used),
       misses.length > 0 && h("details", { className: "more-text" }, h("summary", {}, `${plural(misses.length, "thing")} to look at`, icon("expand_more")), h("ul", {}, ...misses.map((text) => h("li", {}, text))))),
     h("div", { className: "trees" },
       h("section", { className: "now" }, h("h3", { className: "label" }, "Now"), now),

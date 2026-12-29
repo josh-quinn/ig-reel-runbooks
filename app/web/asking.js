@@ -142,7 +142,7 @@ function markSource() {
 
 const cites = (sources) => h("div", { className: "cites", role: "group", ariaLabel: "From your library" }, ...sources.map(sourceCard));
 
-function turn({ question, parts, enough, asked_at }) {
+function turn({ question, parts, enough, asked_at, used }) {
   const plain = parts.map((p) => p.text).join("\n\n");
   return h("section", { className: "turn" },
     h("h2", { tabIndex: -1, title: day(asked_at) }, question),
@@ -153,7 +153,8 @@ function turn({ question, parts, enough, asked_at }) {
       !part.sources.length && (enough || i > 0) && h("p", { className: "label" }, "Not from your library"),
       h("div", { className: "answer" }, ...markdown(part.text)),
       part.sources.length > 0 && cites(part.sources))),
-    parts.length > 0 && h("div", {}, h("button", { className: "soft", "data-key": `copy ${question}`, onclick: () => copy(plain) }, icon("content_copy"), "Copy answer")));
+    parts.length > 0 && h("div", {}, h("button", { className: "soft", "data-key": `copy ${question}`, onclick: () => copy(plain) }, icon("content_copy"), "Copy answer")),
+    usedLine(used));
 }
 
 function runningTurn(now) {
@@ -188,6 +189,7 @@ function drawAsk() {
     ...(talk?.turns ?? []).map(turn),
     mine && now.running && runningTurn(now),
     mine && now.ended && h("p", { className: "error", role: "alert" }, `No answer: ${now.ended}`),
+    mine && now.ended && now.used && usedLine(now.used),
     !(mine && now.running) && questionForm(),
     !talk && !now.running && h("div", { className: "presets" }, ...EXAMPLES.map((text) => h("button", {
       className: "soft", onclick: () => { state.question = text; drawAsk(); $("#question").focus(); },

@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::claude::Usage;
 use rusqlite::{
     Connection, MAIN_DB, OptionalExtension, Transaction, TransactionBehavior, params,
     params_from_iter,
@@ -8,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
-const VERSION: i64 = 7;
+const VERSION: i64 = 8;
 
 const SCHEMA: &str = "
 CREATE TABLE app_schema (version INTEGER NOT NULL);
@@ -78,6 +79,13 @@ CREATE TABLE questions (
 /// New in version 7: an undone step stays as one that can be redone.
 const REDO: &str = "ALTER TABLE undo ADD COLUMN redo INTEGER NOT NULL DEFAULT 0;";
 
+/// New in version 8: what Claude used for each answer and plan, as JSON. Empty when it was not reported.
+const USED: &str = "
+ALTER TABLE results ADD COLUMN used TEXT;
+ALTER TABLE questions ADD COLUMN used TEXT;
+ALTER TABLE plans ADD COLUMN used TEXT;
+";
+
 /// How each table of the app's former own database, attached as `old`, is copied. Undo history stays behind.
 const MOVE: [(&str, &str); 9] = [
     ("posts", "SELECT * FROM old.posts"),
@@ -96,7 +104,10 @@ const MOVE: [(&str, &str); 9] = [
         "SELECT i.post_id, f.id FROM old.imported i JOIN main.folders f ON f.name = i.folder",
     ),
     ("comments", "SELECT * FROM old.comments"),
-    ("results", "SELECT * FROM old.results"),
+    (
+        "results (id, post_id, label, prompt, text, transcript, created_at)",
+        "SELECT * FROM old.results",
+    ),
     ("proposals", "SELECT * FROM old.proposals"),
 ];
 
@@ -133,6 +144,14 @@ const IN_POST_FOLDERS: &str = "SELECT m.post_id FROM membership m JOIN groups g 
 pub fn parse_ids(list: Option<String>) -> Vec<i64> {
     let list = list.unwrap_or_default();
     list.split(',').filter_map(|g| g.parse().ok()).collect()
+}
+
+pub fn usage_text(used: Option<Usage>) -> Result<Option<String>> {
+    Ok(used.map(|used| serde_json::to_string(&used)).transpose()?)
+}
+
+pub fn usage_from(text: Option<String>) -> Option<Usage> {
+    text.and_then(|text| serde_json::from_str(&text).ok())
 }
 
 /// Every word must match the start of a word. Quoted, so that nothing in it is search syntax.
@@ -193,6 +212,7 @@ pub struct Saved {
     pub text: String,
     pub transcript: bool,
     pub created_at: i64,
+    pub used: Option<Usage>,
 }
 
 #[derive(Serialize)]
@@ -914,7 +934,7 @@ impl Db {
     }
 
     pub fn results(&self, post: i64) -> Result<Vec<Saved>> {
-        let sql = "SELECT id, label, prompt, text, transcript, created_at FROM results WHERE post_id = ? ORDER BY id DESC";
+        let sql = "SELECT id, label, prompt, text, transcript, created_at, used FROM results WHERE post_id = ? ORDER BY id DESC";
         let mut statement = self.conn.prepare(sql)?;
         let found = statement.query_map([post], |r| {
             Ok(Saved {
@@ -924,6 +944,7 @@ impl Db {
                 text: r.get(3)?,
                 transcript: r.get(4)?,
                 created_at: r.get(5)?,
+                used: usage_from(r.get(6)?),
             })
         })?;
         Ok(found.collect::<rusqlite::Result<_>>()?)
@@ -936,10 +957,11 @@ impl Db {
         prompt: &str,
         text: &str,
         transcript: bool,
+        used: Option<Usage>,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO results (post_id, label, prompt, text, transcript) VALUES (?, ?, ?, ?, ?)",
-            params![post, label, prompt, text, transcript],
+            "INSERT INTO results (post_id, label, prompt, text, transcript, used) VALUES (?, ?, ?, ?, ?, ?)",
+            params![post, label, prompt, text, transcript, usage_text(used)?],
         )?;
         Ok(())
     }
@@ -1139,6 +1161,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     if from < 7 {
         tx.execute_batch(REDO)?;
     }
+    if from < 8 {
+        tx.execute_batch(USED)?;
+    }
     tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
     tx.commit()?;
     Ok(())
@@ -1158,6 +1183,7 @@ fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
         tx.execute_batch(WITHIN)?;
         tx.execute_batch(QUESTIONS)?;
         tx.execute_batch(REDO)?;
+        tx.execute_batch(USED)?;
         tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
         if old.is_some() {
             copy(&tx)?;
@@ -1793,12 +1819,36 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
     }
 
     #[test]
+    fn upgrades_a_database_of_version_7_and_keeps_its_answers() {
+        let db = folders("db-upgrade-7");
+        let file = PathBuf::from(db.conn.path().unwrap());
+        db.conn
+            .execute_batch(
+                "ALTER TABLE results DROP COLUMN used; ALTER TABLE questions DROP COLUMN used; ALTER TABLE plans DROP COLUMN used;
+                 INSERT INTO results (post_id, label, prompt, text, transcript) VALUES (1, 'Recipe', 'p', 'Soup', 0);
+                 INSERT INTO questions (conversation, question, answer)
+                   VALUES (1, 'Dinner?', '{\"parts\":[{\"text\":\"Soup\",\"sources\":[1]}],\"enough\":true}');
+                 UPDATE app_schema SET version = 7;",
+            )
+            .unwrap();
+        drop(db);
+        let db = Db::open(&file, file.parent().unwrap()).unwrap();
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), VERSION);
+        let kept = db.results(1).unwrap().remove(0);
+        assert_eq!((&*kept.text, kept.used), ("Soup", None));
+        let talk = db.conversation(1).unwrap();
+        assert_eq!(talk["turns"][0]["parts"][0]["text"], "Soup");
+        assert!(talk["turns"][0]["used"].is_null());
+    }
+
+    #[test]
     fn upgrades_a_database_of_version_6_and_keeps_its_undo_steps() {
         let mut db = folders("db-upgrade-6");
         let file = PathBuf::from(db.conn.path().unwrap());
         db.rename_group(1, "Programming").unwrap();
         db.conn
-            .execute_batch("ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 6;")
+            .execute_batch("ALTER TABLE results DROP COLUMN used; ALTER TABLE questions DROP COLUMN used; ALTER TABLE plans DROP COLUMN used;
+             ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 6;")
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, file.parent().unwrap()).unwrap();
@@ -1844,7 +1894,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO folders (name, group_id) SELECT name, id FROM groups;
                  ALTER TABLE groups DROP COLUMN position; ALTER TABLE folders DROP COLUMN section; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
-                 ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 1;",
+                 ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 1;",
             )
             .unwrap();
         drop(db);
@@ -1877,7 +1927,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.rename_group(food, "Meals").unwrap();
         db.conn
             .execute_batch("ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
-                 ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 2;")
+                 ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 2;")
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, &dir).unwrap();
@@ -1905,7 +1955,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO posts VALUES (1, 'P1', '', 'video', '', '', '', 0, 1, 0, 0);
                  INSERT INTO proposals (post_id, from_group, into_group) VALUES (NULL, 1, 'Home'), (1, NULL, 'Meals');
-                 ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 3;",
+                 ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 3;",
             )
             .unwrap();
         drop(db);
@@ -1927,7 +1977,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.conn
             .execute_batch(
                 "INSERT INTO plans (section, state, note) VALUES ('posts', 'ready', 'mine');
-                 DROP TABLE questions; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 5;",
+                 DROP TABLE questions; ALTER TABLE plans DROP COLUMN used; ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 5;",
             )
             .unwrap();
         drop(db);

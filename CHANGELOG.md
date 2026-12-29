@@ -2,6 +2,7 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 ### Added
+- Every AI answer, plan and run shows the model, effort and the tokens in and out. `ai_effort` in the settings sets how hard Claude thinks.
 - The search box finds runbooks by tag and topic, and a click on a tag shows every runbook that has it.
 - Redo in the sidebar, or Shift+Cmd+Z, brings back what Undo took back. It works for several steps, after an import and after a restart.
 - "Ask AI" answers questions about the whole library in plain words. It shows which posts and runbooks each part of an answer comes from,
