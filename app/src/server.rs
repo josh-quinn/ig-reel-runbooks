@@ -101,6 +101,13 @@ struct Ask {
 }
 
 #[derive(Deserialize)]
+struct Question {
+    question: String,
+    /// The conversation it continues.
+    conversation: Option<i64>,
+}
+
+#[derive(Deserialize)]
 struct Make {
     posts: Vec<i64>,
 }
@@ -367,6 +374,10 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                        "comments": db.comments(id)?, "results": results}),
             )
         }
+        ("GET", "/api/asked") => ok(json!(db.conversations()?)),
+        ("GET", path) if path.starts_with("/api/asked/") => {
+            ok(db.conversation(path.trim_start_matches("/api/asked/").parse()?)?)
+        }
         ("GET", "/api/ai") => {
             let presets: Vec<&str> = PRESETS.iter().map(|(name, _)| *name).collect();
             // Only what the sidebar says about each plan; the review asks for the rest.
@@ -380,7 +391,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             let plans =
                 json!({"posts": plan(Section::Posts)?, "runbooks": plan(Section::Runbooks)?});
             ok(
-                json!({"status": worker.status(), "making": worker.maker.status(),
+                json!({"status": worker.status(), "asking": worker.asker.status(), "making": worker.maker.status(),
                        "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "proposals": db.proposals()?, "plans": plans,
                        "presets": presets}),
             )
@@ -476,6 +487,19 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         }
         ("POST", "/api/make/stop") => {
             worker.maker.stop();
+            ok(json!({}))
+        }
+        ("POST", "/api/ask") => {
+            let asked: Question = serde_json::from_str(request.body)?;
+            worker.asker.start(&asked.question, asked.conversation)?;
+            ok(json!({}))
+        }
+        ("POST", "/api/ask/stop") => {
+            worker.asker.stop();
+            ok(json!({}))
+        }
+        ("POST", path) if path.starts_with("/api/asked/delete/") => {
+            db.forget_conversation(path.trim_start_matches("/api/asked/delete/").parse()?)?;
             ok(json!({}))
         }
         ("POST", "/api/organise") => {
@@ -678,6 +702,39 @@ mod tests {
                 .contains("update_command")
         );
         assert_eq!(ai["updated"], json!({"any": null, "full": null}));
+    }
+
+    #[test]
+    fn asks_lists_opens_and_deletes_a_conversation() {
+        let reply = r#"case "$IN" in *"Do not answer it"*) echo '{"structured_output":{"terms":["miso"],"folders":[]}}';;
+            *) echo '{"structured_output":{"enough":true,"parts":[{"text":"Noodles","rows":[0]}]}}';; esac"#;
+        let (_, mut db, worker, _) = crate::ai::tests::setup("server-ask", reply);
+        let own = Some("http://127.0.0.1:8737");
+        let mut send = |method, url: &str, origin, body| {
+            let got = handle(&mut db, &worker, 8737, &request(method, url, origin, body));
+            let body: serde_json::Value = serde_json::from_slice(&got.body).unwrap_or_default();
+            (got.status, body)
+        };
+        let body = r#"{"question":"What can I cook?"}"#;
+        assert_eq!(send("POST", "/api/ask", None, body).0, 403);
+        assert_eq!(send("POST", "/api/ask", own, r#"{"question":" "}"#).0, 400);
+        assert_eq!(send("POST", "/api/ask", own, body).0, 200);
+        for _ in 0..200 {
+            if send("GET", "/api/ai", None, "").1["asking"]["running"] == false {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let list = send("GET", "/api/asked", None, "").1;
+        assert_eq!(list[0]["question"], "What can I cook?");
+        let one = format!("/api/asked/{}", list[0]["id"]);
+        let turn = send("GET", &one, None, "").1["turns"][0].clone();
+        assert!(turn["parts"][0]["sources"][0]["shortcode"].is_string());
+        assert_eq!(send("POST", "/api/ask/stop", own, "{}").0, 200);
+        let delete = format!("/api/asked/delete/{}", list[0]["id"]);
+        assert_eq!(send("POST", &delete, None, "{}").0, 403);
+        assert_eq!(send("POST", &delete, own, "{}").0, 200);
+        assert_eq!(send("GET", &one, None, "").0, 400);
     }
 
     #[test]

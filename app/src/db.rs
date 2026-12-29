@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE app_schema (version INTEGER NOT NULL);
@@ -66,6 +66,14 @@ CREATE TABLE plans (
 
 /// New in version 5: an order of folders (see `SCHEMA`), and plans for what is inside one folder.
 const WITHIN: &str = "ALTER TABLE plans ADD COLUMN within INTEGER;";
+
+/// New in version 6: what the owner asked the library, see `asking.rs`. The answer is JSON. A conversation has the id of its
+/// first question.
+const QUESTIONS: &str = "
+CREATE TABLE questions (
+  id INTEGER PRIMARY KEY, conversation INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+  asked_at INTEGER NOT NULL DEFAULT (unixepoch()));
+";
 
 /// How each table of the app's former own database, attached as `old`, is copied. Undo history stays behind.
 const MOVE: [(&str, &str); 9] = [
@@ -138,7 +146,7 @@ pub struct Db {
     pub pictures: PathBuf,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Post {
     pub id: i64,
     pub shortcode: String,
@@ -1043,6 +1051,9 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
         tx.execute_batch("ALTER TABLE groups ADD COLUMN position INTEGER")?;
         tx.execute_batch(WITHIN)?;
     }
+    if from < 6 {
+        tx.execute_batch(QUESTIONS)?;
+    }
     tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
     tx.commit()?;
     Ok(())
@@ -1060,6 +1071,7 @@ fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
         tx.execute_batch(UPDATES)?;
         tx.execute_batch(PLANS)?;
         tx.execute_batch(WITHIN)?;
+        tx.execute_batch(QUESTIONS)?;
         tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
         if old.is_some() {
             copy(&tx)?;
@@ -1617,7 +1629,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.conn
             .execute_batch(
                 "INSERT INTO folders (name, group_id) SELECT name, id FROM groups;
-                 ALTER TABLE groups DROP COLUMN position; ALTER TABLE folders DROP COLUMN section; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
+                 ALTER TABLE groups DROP COLUMN position; ALTER TABLE folders DROP COLUMN section; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
                  UPDATE app_schema SET version = 1;",
             )
             .unwrap();
@@ -1650,7 +1662,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         let food = db.create_group("Food", None, Section::Posts).unwrap();
         db.rename_group(food, "Meals").unwrap();
         db.conn
-            .execute_batch("ALTER TABLE groups DROP COLUMN position; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
+            .execute_batch("ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
                  UPDATE app_schema SET version = 2;")
             .unwrap();
         drop(db);
@@ -1679,7 +1691,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO posts VALUES (1, 'P1', '', 'video', '', '', '', 0, 1, 0, 0);
                  INSERT INTO proposals (post_id, from_group, into_group) VALUES (NULL, 1, 'Home'), (1, NULL, 'Meals');
-                 ALTER TABLE groups DROP COLUMN position; DROP TABLE plans; UPDATE app_schema SET version = 3;",
+                 ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; UPDATE app_schema SET version = 3;",
             )
             .unwrap();
         drop(db);
@@ -1690,6 +1702,27 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         assert_eq!(db.proposals().unwrap().len(), 1);
         db.undo().unwrap();
         assert_eq!(db.groups(Section::Posts).unwrap()[0].name, "Food");
+    }
+
+    #[test]
+    fn upgrades_a_database_of_version_5_and_keeps_its_plan() {
+        let dir = test_dir("db-upgrade-5");
+        let file = dir.join("app.db");
+        let mut db = Db::open(&file, &dir).unwrap();
+        db.create_group("Food", None, Section::Posts).unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO plans (section, state, note) VALUES ('posts', 'ready', 'mine');
+                 DROP TABLE questions; UPDATE app_schema SET version = 5;",
+            )
+            .unwrap();
+        drop(db);
+        let mut db = Db::open(&file, &dir).unwrap();
+        assert_eq!(number(&db.conn, "SELECT version FROM app_schema"), VERSION);
+        assert!(db.conversations().unwrap().is_empty());
+        assert_eq!(number(&db.conn, "SELECT count(*) FROM plans"), 1);
+        db.undo().unwrap();
+        assert!(db.groups(Section::Posts).unwrap().is_empty());
     }
 
     #[test]
