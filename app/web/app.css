@@ -459,7 +459,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 #suggestions > div > div { display: flex; align-items: center; gap: 6px; }
 #undo { flex: none; padding: 0 12px; }
 #undo:not(:empty) { padding: 8px 12px; border-top: 1px solid var(--surface-high); }
-#undo button { width: 100%; justify-content: flex-start; gap: 10px; height: auto; min-height: 32px; padding-block: 4px; color: var(--on-surface-variant); font: 500 12px/16px var(--sans); }
+#undo button { display: flex; width: 100%; justify-content: flex-start; gap: 10px; height: auto; min-height: 32px; padding-block: 4px; color: var(--on-surface-variant); font: 500 12px/16px var(--sans); }
 #undo span { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 #heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .dialog-foot .aside { margin-right: auto; }

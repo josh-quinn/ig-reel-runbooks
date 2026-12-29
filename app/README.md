@@ -67,6 +67,7 @@ sends title, summary and topics instead of caption and hashtags. A folder sugges
 and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
 
 **Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
+Redo, or Shift+Cmd+Z, brings an undone change back until you make a new one, also after a restart.
 Importing keeps that list: undoing an older change leaves the imported posts in place.
 
 **Appearance.** The sun or moon in the header opens a choice of light or dark, and of the bordered style (the default) or a plain

@@ -332,7 +332,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             let (total, unsorted) = db.runbook_totals()?;
             let groups = db.groups(Section::Runbooks)?;
             ok(
-                json!({"total": total, "unsorted": unsorted, "groups": groups, "undo": db.undo_label()?,
+                json!({"total": total, "unsorted": unsorted, "groups": groups, "undo": db.undo_label()?, "redo": db.redo_label()?,
                        "unmade": {"waiting": db.unmade_count(Unmade::Waiting)?, "unavailable": db.unmade_count(Unmade::Unavailable)?,
                                   "skipped": db.unmade_count(Unmade::Skipped)?}}),
             )
@@ -348,7 +348,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 |r| r.get(0),
             )?;
             ok(
-                json!({"total": total, "unsorted": unsorted, "groups": db.groups(Section::Posts)?, "undo": db.undo_label()?, "new": db.new_posts()?}),
+                json!({"total": total, "unsorted": unsorted, "groups": db.groups(Section::Posts)?, "undo": db.undo_label()?, "redo": db.redo_label()?, "new": db.new_posts()?}),
             )
         }
         ("GET", path) if path.starts_with("/api/post/") => {
@@ -435,6 +435,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             ok(json!({}))
         }
         ("POST", "/api/undo") => ok(json!({"undone": db.undo()?})),
+        ("POST", "/api/redo") => ok(json!({"redone": db.redo()?})),
         ("POST", "/api/prompt") => {
             let ask: Ask = serde_json::from_str(request.body)?;
             let preset = PRESETS.iter().find(|(name, _)| *name == ask.preset);

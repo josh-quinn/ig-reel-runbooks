@@ -17,7 +17,7 @@
     here: new Map(code.slice(0, 5).map((id) => [id, [home.get(id)]])),
     groups: groups.filter((g) => g.name === "Code").map((g) => ({ ...g })), tidy: null,
     books: new Set(code.slice(0, 5).filter((id) => data.runbook[id])),
-    results: {}, proposals: [], undo: [], nextId: 100000,
+    results: {}, proposals: [], undo: [], redo: [], nextId: 100000,
     status: { prompts: [], organising: null, tidying: null, errors: {}, organise_message: null },
     making: { queue: [], step: "", made: [], failed: {}, ended: null },
     asking: { running: false }, talks: [],
@@ -47,10 +47,22 @@
     return counted(every, books()).filter((g) => g.count);
   };
   const waiting = () => posts().filter((p) => code.includes(p.id) && !state.books.has(p.id));
+  const step = (label) => {
+    const [here, groups] = structuredClone([[...state.here], state.groups]);
+    return { label, back: () => { state.here = new Map(here); state.groups = groups; } };
+  };
   const remember = (label) => {
-    const before = structuredClone([[...state.here], state.groups]);
-    state.undo.push({ label, back: () => { state.here = new Map(before[0]); state.groups = before[1]; } });
+    state.undo.push(step(label));
     if (state.undo.length > 20) state.undo.shift();
+    state.redo = [];
+  };
+  // Goes to the last step of one list and leaves the way back in the other.
+  const go = (from, to) => {
+    const last = from.pop();
+    if (!last) return null;
+    to.push(step(last.label));
+    last.back();
+    return last.label;
   };
   const later = (seconds, work) => setTimeout(work, seconds * 1000);
   const answer = (body) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
@@ -148,7 +160,7 @@
                  unmade: { waiting: waiting().length, unavailable: 0, skipped: 0 } };
       }
       return { total: state.here.size, unsorted: within(posts(), "unsorted", state.groups).length,
-               groups: counted(folders.list(), posts()), undo: state.undo.at(-1)?.label ?? null, new: [] };
+               groups: counted(folders.list(), posts()), undo: state.undo.at(-1)?.label ?? null, redo: state.redo.at(-1)?.label ?? null, new: [] };
     }
     if (path.startsWith("/api/post/")) {
       const id = Number(last), made = state.books.has(id);
@@ -217,11 +229,8 @@
       }
       return {};
     }
-    if (path === "/api/undo") {
-      const { label, back } = state.undo.pop() ?? {};
-      back?.();
-      return { undone: label ?? null };
-    }
+    if (path === "/api/undo") return { undone: go(state.undo, state.redo) };
+    if (path === "/api/redo") return { redone: go(state.redo, state.undo) };
     if (path === "/api/groups") return folders.change(body);
     if (path.startsWith("/api/results/delete/")) {
       for (const id in state.results) state.results[id] = state.results[id].filter((r) => r.id !== Number(last));

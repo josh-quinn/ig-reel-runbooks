@@ -1066,6 +1066,28 @@ pub(crate) mod tests {
             db.tidy_plan(Section::Posts).unwrap().unwrap().state,
             State::Ready
         );
+        db.redo().unwrap();
+        assert_eq!(now(db), tree(expected), "redone");
+        assert_eq!(
+            db.tidy_plan(Section::Posts).unwrap().unwrap().state,
+            State::Applied
+        );
+        // A newer plan is not taken for the redone one.
+        db.undo().unwrap();
+        db.save_plan(Section::Posts, "newer", plan).unwrap();
+        let sql = "UPDATE plans SET state = 'ready', plan = plan || ' '";
+        db.conn.execute(sql, []).unwrap();
+        db.redo().unwrap();
+        assert_eq!(now(db), tree(expected), "redone beside a newer plan");
+        assert_eq!(
+            db.tidy_plan(Section::Posts).unwrap().unwrap().state,
+            State::Ready
+        );
+        db.undo().unwrap();
+        db.save_plan(Section::Posts, "", plan).unwrap();
+        db.save_sorted(Section::Posts, sorted).unwrap();
+        db.choose(Section::Posts, choices).unwrap();
+        db.plan_state(Section::Posts, State::Ready, None).unwrap();
         db.tidy(Section::Posts).unwrap();
     }
 

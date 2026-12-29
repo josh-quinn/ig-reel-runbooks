@@ -2,6 +2,7 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 ### Added
+- Redo in the sidebar, or Shift+Cmd+Z, brings back what Undo took back. It works for several steps, after an import and after a restart.
 - "Ask AI" answers questions about the whole library in plain words. It shows which posts and runbooks each part of an answer comes from,
   takes follow-up questions and keeps the conversations.
 - "Tidy folders" plans the whole folder tree with Claude: broader folders, folders inside them, merges, clear names, large folders
