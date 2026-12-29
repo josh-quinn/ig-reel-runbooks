@@ -110,6 +110,8 @@ function drawSuggestions() {
 
 // Tells what changed since the last look. The review never opens by itself.
 function followTidying(before, now) {
+  // An answer can offer a plan, and says how far it is.
+  if (state.asking && JSON.stringify([before.plans, before.status.tidying]) !== JSON.stringify([now.plans, now.status.tidying])) drawAsk();
   const step = now.status.tidying && tidyStep(now.status.tidying);
   if (step && step !== (before.status.tidying && tidyStep(before.status.tidying))) announce(step);
   if (!before.status.tidying || now.status.tidying) return;

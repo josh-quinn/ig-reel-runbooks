@@ -36,13 +36,18 @@ version; "Develop with AI" runs it on your own Claude Code and saves the answer 
 **Asking.** "Ask AI" beside the search box answers a question about everything you saved, in your own words: find something again,
 collect ideas, plan with it. Each part of an answer shows the posts it comes from, and a click opens one beside the answer. What Claude adds
 by itself is marked "Not from your library". Follow-up questions continue the conversation. Conversations are kept until you delete
-them. A question is two requests to Claude: one for search words, one for the answer from the up to 45 posts that the app found with
-them. In tries with 1,800 posts this took 10 to 30 seconds. Asking changes nothing in your library.
+them. A question is two requests to Claude: one for search words, one for the answer from all posts that the app found with
+them. When those do not fit in one request, Claude first goes through all of them in parts, which takes a request for each part. In tries
+with 1,800 posts most questions took 5 to 35 seconds, and one that needed every post 50. Asking changes nothing in your library.
 
-You can also ask for a folder in words: "create a folder called Alps hikes with these", "add the second and third to Dolomites", "put everything
-about bread in a new folder inside Food". The answer then shows the folder and the posts, up to 120 of them. Untick what does not belong and
-press the button; only then does something change, and one Undo takes it back. "Move" takes posts out of their old folders, "add" does not.
-A top-level folder that has folders inside it gets no posts itself, so Claude picks or proposes one inside it.
+You can also ask for changes to folders in words: "create a folder called Alps hikes with these", "merge the folders that are about the same
+thing", "sort Food by type of meal", "delete my empty folders", "put my unsorted posts where they fit". Claude can add, move and take out
+posts, and make, rename, move, merge and delete folders. The answer lists each change. Untick what you do not want, down to a single post,
+and press the button; only then does something change, and one Undo takes all of it back. No post is ever deleted. A top-level folder that has
+folders inside it gets no posts itself, so Claude picks or proposes one inside it.
+
+When you leave the whole thing to Claude, as in "tidy my folders", the answer offers a plan like the one of "Tidy folders". It takes more
+requests, says how many at most, and has its own review.
 
 **Making runbooks.** "Not made yet" lists the saved videos without a runbook. Select some, or press "Make runbooks" for the
 newest. The app runs reel-runbooks to download and transcribe each video, a small Claude model writes the text, and

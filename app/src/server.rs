@@ -1,4 +1,5 @@
 use crate::ai::{Job, PRESETS, Run, Worker};
+use crate::changing::Pick;
 use crate::db::{Db, Filter, Section};
 use crate::making::Unmade;
 use crate::runbooks::FULLER;
@@ -105,8 +106,7 @@ struct Ask {
 #[derive(Deserialize)]
 struct Apply {
     question: i64,
-    change: usize,
-    posts: Vec<i64>,
+    picks: Vec<Pick>,
 }
 
 #[derive(Deserialize)]
@@ -396,7 +396,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 let used = db.plan_usage(section)?;
                 Ok(stored.map_or(
                     json!(null),
-                    |s| json!({"state": s.state, "reason": s.reason, "within": s.within, "used": used}),
+                    |s| json!({"state": s.state, "reason": s.reason, "within": s.within, "note": s.note, "used": used}),
                 ))
             };
             let plans =
@@ -511,12 +511,8 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             ok(json!({}))
         }
         ("POST", "/api/asked/apply") => {
-            let Apply {
-                question,
-                change,
-                posts,
-            } = serde_json::from_str(request.body)?;
-            db.apply_change(question, change, &posts)?;
+            let Apply { question, picks } = serde_json::from_str(request.body)?;
+            db.apply_changes(question, &picks)?;
             ok(json!({}))
         }
         ("POST", path) if path.starts_with("/api/asked/delete/") => {
@@ -815,7 +811,8 @@ mod tests {
             let body: serde_json::Value = serde_json::from_slice(&got.body).unwrap();
             (got.status, body)
         };
-        let state = json!({"state": "ready", "reason": null, "used": null, "within": null});
+        let state =
+            json!({"state": "ready", "reason": null, "used": null, "within": null, "note": ""});
         assert_eq!(
             send("GET", "/api/ai", "").1["plans"],
             json!({"posts": state, "runbooks": null})

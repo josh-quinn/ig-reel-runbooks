@@ -139,7 +139,7 @@ pub const GROUPS_OF: &str =
     "(SELECT group_concat(m.group_id) FROM membership m JOIN groups g ON g.id = m.group_id
     WHERE m.post_id = p.id AND g.section =";
 
-const IN_POST_FOLDERS: &str = "SELECT m.post_id FROM membership m JOIN groups g ON g.id = m.group_id WHERE g.section = 'posts'";
+pub(crate) const IN_POST_FOLDERS: &str = "SELECT m.post_id FROM membership m JOIN groups g ON g.id = m.group_id WHERE g.section = 'posts'";
 
 pub fn parse_ids(list: Option<String>) -> Vec<i64> {
     let list = list.unwrap_or_default();
@@ -390,12 +390,13 @@ pub fn filed(conn: &Connection) -> Result<HashSet<i64>> {
 }
 
 /// SQLite gives the id of a deleted folder to the next one, but an undo step can still bring the deleted one back, and a
-/// plan can still name it.
+/// plan or an answer can still name it.
 pub fn unused_group_id(tx: &Transaction) -> Result<i64> {
     let sql = "SELECT 1 + max(
         (SELECT ifnull(max(id), 0) FROM groups),
         (SELECT ifnull(max(json_extract(g.value, '$[0]')), 0) FROM undo, json_each(undo.state, '$.groups') g),
-        (SELECT ifnull(max(json_extract(f.value, '$.id')), 0) FROM plans, json_each(plans.plan, '$.folders') f))";
+        (SELECT ifnull(max(json_extract(f.value, '$.id')), 0) FROM plans, json_each(plans.plan, '$.folders') f),
+        (SELECT ifnull(max(a.value), 0) FROM questions, json_tree(answer) a WHERE a.key IN ('at', 'into') AND a.type = 'integer'))";
     Ok(tx.query_row(sql, [], |r| r.get(0))?)
 }
 
@@ -653,7 +654,7 @@ impl Db {
     }
 
     /// Every change to groups goes through here, so every one of them can be undone.
-    fn edit<T>(
+    pub(crate) fn edit<T>(
         &mut self,
         label: &str,
         change: impl FnOnce(&Transaction) -> Result<T>,
@@ -928,29 +929,6 @@ impl Db {
         })
     }
 
-    /// Puts posts in the folder with this path and makes what is missing of it, as one change. `only` takes them out of every
-    /// other folder of the section.
-    pub fn put(&mut self, posts: &[i64], section: Section, path: &str, only: bool) -> Result<()> {
-        for post in posts {
-            self.post(*post)?;
-        }
-        let verb = if only { "Moved" } else { "Added" };
-        let name = section.name();
-        let many = &name[..name.len() - usize::from(posts.len() == 1)];
-        let short = path.rsplit(SEPARATOR).next().unwrap_or(path);
-        let label = format!("{verb} {} {many} to {short}", posts.len());
-        self.edit(&label, |tx| {
-            let group = folder_at(tx, section, path)?;
-            for &post in posts {
-                if only {
-                    take_out(tx, post, name)?;
-                }
-                tx.execute(OWNERS, [post, group])?;
-            }
-            Ok(())
-        })
-    }
-
     pub fn results(&self, post: i64) -> Result<Vec<Saved>> {
         let sql = "SELECT id, label, prompt, text, transcript, created_at, used FROM results WHERE post_id = ? ORDER BY id DESC";
         let mut statement = self.conn.prepare(sql)?;
@@ -1090,7 +1068,7 @@ impl Db {
                     continue;
                 }
                 tx.execute(LOOKED_AT, [post])?;
-                let into = folder_at(tx, Section::Posts, &path)?;
+                let into = folder_at(tx, Section::Posts, &path, &HashMap::new())?;
                 let sql = "INSERT OR IGNORE INTO membership VALUES (?, ?, 'ai')";
                 changed += tx.execute(sql, [post, into])?;
             }
@@ -1252,7 +1230,7 @@ pub fn rows<T>(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-fn merge(tx: &Transaction, from: i64, into: i64) -> Result<()> {
+pub(crate) fn merge(tx: &Transaction, from: i64, into: i64) -> Result<()> {
     outside(tx, from, into)?;
     tx.execute(
         "INSERT OR IGNORE INTO membership SELECT post_id, ?2, 'owner' FROM membership WHERE group_id = ?1",
@@ -1266,7 +1244,7 @@ fn merge(tx: &Transaction, from: i64, into: i64) -> Result<()> {
 }
 
 /// Deletes one folder and hands the folders inside it to `heir`.
-fn remove(tx: &Transaction, id: i64, heir: Option<i64>) -> Result<()> {
+pub(crate) fn remove(tx: &Transaction, id: i64, heir: Option<i64>) -> Result<()> {
     let mut statement = tx.prepare("SELECT id, name FROM groups WHERE parent_id = ?")?;
     let inside: Vec<(i64, String)> = statement
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -1309,7 +1287,7 @@ fn section_of(conn: &Connection, id: i64) -> Result<String> {
     Ok(found.ok_or("That folder no longer exists.")?)
 }
 
-fn parent(conn: &Connection, id: i64) -> Result<Option<i64>> {
+pub(crate) fn parent(conn: &Connection, id: i64) -> Result<Option<i64>> {
     let sql = "SELECT parent_id FROM groups WHERE id = ?";
     Ok(conn
         .query_row(sql, [id], |r| r.get(0))
@@ -1329,7 +1307,7 @@ fn within(conn: &Connection, top: i64, id: i64) -> Result<bool> {
     Ok(false)
 }
 
-fn outside(conn: &Connection, id: i64, target: i64) -> Result<()> {
+pub(crate) fn outside(conn: &Connection, id: i64, target: i64) -> Result<()> {
     if section_of(conn, id)? != section_of(conn, target)? {
         return Err(APART.into());
     }
@@ -1341,7 +1319,7 @@ fn outside(conn: &Connection, id: i64, target: i64) -> Result<()> {
 
 pub const SEPARATOR: &str = " / ";
 
-fn paths(conn: &Connection, section: Section) -> Result<HashMap<i64, String>> {
+pub(crate) fn paths(conn: &Connection, section: Section) -> Result<HashMap<i64, String>> {
     let sql = "WITH RECURSIVE tree (id, path) AS (
         SELECT id, name FROM groups WHERE parent_id IS NULL AND section = ?
         UNION ALL SELECT g.id, path || ' / ' || g.name FROM tree JOIN groups g ON g.parent_id = tree.id)
@@ -1351,36 +1329,41 @@ fn paths(conn: &Connection, section: Section) -> Result<HashMap<i64, String>> {
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-const OWNERS: &str = "INSERT OR REPLACE INTO membership VALUES (?, ?, 'owner')";
+pub(crate) const OWNERS: &str = "INSERT OR REPLACE INTO membership VALUES (?, ?, 'owner')";
 
-fn take_out(tx: &Transaction, post: i64, section: &str) -> Result<()> {
+pub(crate) fn take_out(tx: &Transaction, post: i64, section: &str) -> Result<()> {
     let sql = "DELETE FROM membership WHERE post_id = ? AND group_id IN (SELECT id FROM groups WHERE section = ?)";
     tx.execute(sql, params![post, section])?;
     Ok(())
 }
 
-/// The folder of the section with this path. What is missing of it is made.
-fn folder_at(tx: &Transaction, section: Section, path: &str) -> Result<i64> {
+/// The folder with this path, made with what is missing of it. `names` are folders by a path they had before, which counts first.
+pub(crate) fn folder_at(
+    tx: &Transaction,
+    section: Section,
+    path: &str,
+    names: &HashMap<String, i64>,
+) -> Result<i64> {
+    if let Some(id) = names.get(path) {
+        return Ok(*id);
+    }
     if let Some((id, _)) = paths(tx, section)?.into_iter().find(|(_, p)| p == path) {
         return Ok(id);
     }
-    let mut parent: Option<i64> = None;
-    for name in path.split(SEPARATOR) {
-        let sql = "SELECT id FROM groups WHERE parent_id IS ? AND name = ? AND section = ?";
-        let known = tx
-            .query_row(sql, params![parent, name, section.name()], |r| r.get(0))
-            .optional()?;
-        parent = Some(match known {
-            Some(id) => id,
-            None => {
-                let id = unused_group_id(tx)?;
-                let sql = "INSERT INTO groups (id, name, parent_id, section) VALUES (?, ?, ?, ?)";
-                tx.execute(sql, params![id, clean(name)?, parent, section.name()])?;
-                id
-            }
-        });
+    let (parent, name) = match path.rsplit_once(SEPARATOR) {
+        Some((up, name)) => (Some(folder_at(tx, section, up, names)?), name),
+        None => (None, path),
+    };
+    let name = clean(name)?;
+    let sql = "SELECT id FROM groups WHERE parent_id IS ? AND name = ? AND section = ?";
+    let known = tx.query_row(sql, params![parent, name, section.name()], |r| r.get(0));
+    if let Some(id) = known.optional()? {
+        return Ok(id);
     }
-    Ok(parent.ok_or("A folder needs a name.")?)
+    let id = unused_group_id(tx)?;
+    let sql = "INSERT INTO groups (id, name, parent_id, section) VALUES (?, ?, ?, ?)";
+    tx.execute(sql, params![id, name, parent, section.name()])?;
+    Ok(id)
 }
 
 /// Suggestions name their folder by path, so they change along with a folder that was renamed or moved, or that went into
@@ -1412,11 +1395,11 @@ fn plan_text(tx: &Transaction, section: &str) -> Result<Option<String>> {
     Ok(found.flatten())
 }
 
-fn taken(name: &str) -> String {
+pub(crate) fn taken(name: &str) -> String {
     format!("There is already a folder named {name} there. Merge the two, or rename one first.")
 }
 
-fn clean(name: &str) -> Result<&str> {
+pub(crate) fn clean(name: &str) -> Result<&str> {
     match name.trim() {
         "" => Err("A folder needs a name.".into()),
         name => Ok(name),

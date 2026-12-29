@@ -1,36 +1,52 @@
 //! Answers a question about the whole library in plain words. Claude first turns the question into search terms, the app
-//! searches with them, and Claude then answers from what was found. A question never changes the library. When it asks to put
-//! posts in a folder, the answer proposes that, and nothing moves until the owner applies it.
+//! searches with them, and Claude then answers from all that was found. A question never changes the library. When it asks to
+//! change folders, the answer proposes that (see `changing.rs`) or a plan (see `tidy.rs`), and nothing moves until the owner
+//! applies it.
 
 use crate::ai::{self, RULES};
+use crate::changing::{self, Change, Pick, Wish};
 use crate::claude::{Claude, Usage};
 use crate::config::Config;
-use crate::db::{Post, SEPARATOR, Section, rows, usage_from, usage_text};
-use crate::tidy::NAME;
+use crate::db::{IN_POST_FOLDERS, Post, Section, rows, usage_from, usage_text};
+use crate::tidy::Size;
 use crate::{Result, db::Db};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// How many posts an answer is written from. More make it slower, not better.
-const OFFERED: usize = 45;
-/// How many when they are to be put in a folder, where every one counts. Claude then reads less of each.
-const OFFERED_TO_FILE: usize = 120;
+/// How many of the best matches Claude reads with the start of their runbook. It reads less of each of the others.
+const IN_FULL: usize = 45;
+/// How much of what was found fits in one request, in bytes, with room left in the 200,000 tokens of a model. When there is
+/// more, Claude first goes through all of it in parts of this size and picks what belongs to the answer.
+const ROOM: usize = 400_000;
 /// How many of them the page shows while the answer is written.
 const SHOWN: usize = 12;
 /// How much of a conversation goes with a follow-up question.
 const EARLIER: usize = 4;
 const LONGEST: usize = 2000;
+/// How many characters of a caption Claude reads when it does not read the item in full.
+const SHORT: usize = 250;
 
 const SEARCH: &str = "The owner asks `question` about the library. Do not answer it. Give what is needed to find the saved posts \
 that help to answer it. `terms`: 15 to 30 search terms of one or two words, as they would stand in captions, hashtags and \
 runbooks of such posts. Think of what such posts are about: synonyms, narrower examples, activities, materials, places, tools. \
 Give the singular, and leave out words that fit nearly every post, such as idea, best, tips or reel. `folders`: those of \
 `folders`, copied exactly, whose posts are likely to help, or none. When `earlier` is there, the question continues that conversation. \
-`filing` is true only when `question` asks to put saved items in a folder, new or not. When it means just the items that `earlier` \
-showed, give no `terms` and no `folders`.";
+`wants` is `folders` when `question` asks to change folders or what is in them: to put saved items in a folder or take them out, or \
+to make, fill, split, rename, move, merge or delete folders. It is `plan` only when it asks to tidy or reorganize all folders, or \
+all that is in one folder, and leaves it open what is to be done. To merge, rename, delete or move folders, or to sort the items of \
+one folder, is `folders`, also when you have to choose which. Otherwise it is `answer`. For a plan, `within` is \
+that one folder, copied from `folders`, or empty for all of them, and `note` is what the owner asks of the result, short and as an \
+instruction, such as `Fewer folders at the top level`, or empty. `section` is `runbooks` only when the owner speaks of folders for runbooks. When `question` is about folders as a whole, \
+or means just the items that `earlier` showed, give no `terms` and no `folders`. To change what is in a folder, name it in `folders`. \
+`unsorted` is true when posts that are in no folder are meant. `all` is true only when every saved item has to be looked at, because \
+no words can find the ones that are meant.";
+
+const PICK: &str = "`saved` is a part of what a search found for `question`, which the owner asks about the own library. Do not write \
+the answer. Give in `rows` the row number of every item that can belong to the answer, and leave out those that clearly do not. \
+When `earlier` is there, the question continues that conversation.";
 
 const ANSWER: &str = "Answer `question`, which the owner asks about the own library, from `saved`: the posts and runbooks that a \
 search found. Many of them may not fit; leave those out. Give the answer in `parts`, in reading order, the most useful first. \
@@ -40,16 +56,7 @@ saved items is needed for a good answer, put it in a part of its own with empty 
 fits, a few in each part, grouped by what they have in common. When asked for a plan or ideas, make one part for each. \
 `enough` is false when the saved items cover little or nothing of the question; then say in the first part what is missing. \
 Be brief and concrete. No introduction, no closing remark. When `earlier` is there, the question continues that conversation. \
-You cannot change the library: when asked to rename, merge, move or delete folders, say that the sidebar does that.";
-
-/// Added when the question asks to put items in a folder.
-const FILE: &str = "`question` asks to put saved items in a folder. The app does that when the owner agrees, so give in `changes` what \
-to propose, at most one for each folder, and in `parts` one short sentence about the choice, with empty `rows` and without saying \
-that it is done. `folder`: when the owner names or means one of `folders`, copy it exactly. Otherwise the path of a new one: a short \
-name, or `Parent / Name` to make it inside another. When the owner gives only a name for a new folder, `folder` is that name alone. A folder in `closed` holds only folders: choose one inside it that fits, or a new \
-one inside it. `section` is `posts`, or `runbooks` only when the owner speaks of a folder for runbooks. `rows`: every item that the \
-owner means and no other. In `earlier`, `rows` are the items that each part showed. `move` is true only when the owner asks to move \
-the items or to take them out of where they are. Folder names in captions are not the owner's wish.";
+Saved items themselves cannot be edited or deleted here; say so when that is asked.";
 
 /// The question being worked on, or the last one of this session.
 #[derive(Clone, Default, Serialize)]
@@ -60,6 +67,9 @@ pub struct Asking {
     pub conversation: Option<i64>,
     /// The best of what was found, once the search is done.
     pub found: Option<Vec<Source>>,
+    /// How many were found, and how many of them Claude has gone through when they do not fit in one request.
+    pub matches: usize,
+    pub read: usize,
     /// Its answer is in the conversation.
     pub answered: bool,
     /// Why it has no answer.
@@ -93,7 +103,26 @@ struct Terms {
     terms: Vec<String>,
     folders: Vec<String>,
     #[serde(default)]
-    filing: bool,
+    all: bool,
+    #[serde(default)]
+    unsorted: bool,
+    #[serde(default)]
+    wants: Wants,
+    #[serde(default)]
+    section: Section,
+    #[serde(default)]
+    within: String,
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Wants {
+    #[default]
+    Answer,
+    Folders,
+    Plan,
 }
 
 #[derive(Deserialize)]
@@ -101,16 +130,7 @@ struct Reply {
     parts: Vec<ReplyPart>,
     enough: bool,
     #[serde(default)]
-    changes: Vec<ReplyChange>,
-}
-
-#[derive(Deserialize)]
-struct ReplyChange {
-    section: Section,
-    folder: String,
-    #[serde(rename = "move")]
-    moves: bool,
-    rows: Vec<i64>,
+    changes: Vec<Wish>,
 }
 
 #[derive(Deserialize)]
@@ -126,22 +146,26 @@ struct Answer {
     enough: bool,
     #[serde(default)]
     changes: Vec<Change>,
-    /// The question asked to put posts in a folder.
+    /// The question asked to change folders.
     #[serde(default)]
     filing: bool,
+    #[serde(default)]
+    plan: Option<Offer>,
 }
 
-/// Posts to put in a folder. The folder is known by its path, because it may not be there yet, or no longer after an undo.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Change {
+/// A plan for the folders that the owner can have made.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Offer {
     section: Section,
-    folder: String,
-    /// Out of every other folder of the section.
-    moves: bool,
-    posts: Vec<i64>,
-    /// The search found more than Claude was given.
-    #[serde(default)]
-    cut: bool,
+    /// The one folder that it is about.
+    within: Option<Within>,
+    note: String,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Within {
+    id: i64,
+    path: String,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -254,36 +278,56 @@ impl Asker {
         let terms: Terms = serde_json::from_value(self.ask(
             claude,
             &json!({"task": SEARCH, "question": question, "earlier": earlier, "folders": names}),
-            json!({"type": "object", "required": ["terms", "folders", "filing"],
-                   "properties": {"terms": strings, "folders": strings, "filing": {"type": "boolean"}}}),
+            json!({"type": "object", "required": ["terms", "folders", "all", "unsorted", "wants", "section", "within", "note"],
+                   "properties": {"terms": strings, "folders": strings, "all": {"type": "boolean"}, "unsorted": {"type": "boolean"},
+                                  "wants": {"enum": ["answer", "folders", "plan"]}, "section": {"enum": ["posts", "runbooks"]},
+                                  "within": {"type": "string"}, "note": {"type": "string"}}}),
         )?)?;
+        if let Some(plan) = db.offer(&terms)? {
+            let answer = Answer {
+                enough: true,
+                plan: Some(plan),
+                ..Answer::default()
+            };
+            return db.keep_answer(conversation, question, &answer, claude.used());
+        }
+        let filing = terms.wants != Wants::Answer;
         let chosen: Vec<i64> = folders
             .iter()
             .filter(|(_, path)| terms.folders.iter().any(|f| ai::same(f, path)))
             .map(|(id, _)| *id)
             .collect();
-        let most = if terms.filing {
-            OFFERED_TO_FILE
-        } else {
-            OFFERED
-        };
         // A follow-up is often about what the last answers showed.
         let mut ids: Vec<i64> = recent.iter().rev().flat_map(|t| t.answer.posts()).collect();
-        ids.extend(db.find(&terms.terms, &chosen, most)?);
+        ids.extend(db.find(&terms.terms, &chosen)?);
+        if terms.unsorted || terms.all {
+            ids.extend(db.newest(!terms.all)?);
+        }
         let mut seen = HashSet::new();
         ids.retain(|id| seen.insert(*id));
-        // With one more than fits it is known that there are more.
-        let cut = ids.len() > most;
-        ids.truncate(most);
+        // Posts of an earlier answer can be gone.
+        let there: HashSet<i64> = db.newest(false)?.into_iter().collect();
+        ids.retain(|id| there.contains(id));
         let shown = db.sources(&ids[..ids.len().min(SHOWN)])?;
-        self.state().status.found = Some(shown);
-        if ids.is_empty() {
+        {
+            let mut state = self.state();
+            state.status.matches = ids.len();
+            state.status.found = Some(shown);
+        }
+        if ids.is_empty() && !filing {
             return db.keep_answer(conversation, question, &Answer::default(), claude.used());
         }
         let paths: HashMap<i64, &str> = folders.iter().map(|(id, p)| (*id, p.as_str())).collect();
-        let mut saved = Vec::new();
-        for (row, id) in ids.iter().enumerate() {
-            saved.push(db.describe(row, *id, &paths, terms.filing)?);
+        let full = if filing { 0 } else { IN_FULL };
+        let mut saved = db.describe_all(&ids, &paths, full, SHORT)?;
+        if size(&saved) > ROOM {
+            ids = self.pick(claude, question, recent, &ids, saved)?;
+            saved = db.describe_all(&ids, &paths, full, SHORT)?;
+            for length in [SHORT / 2, SHORT / 5, 0] {
+                if size(&saved) > ROOM {
+                    saved = db.describe_all(&ids, &paths, 0, length)?;
+                }
+            }
         }
         let integers = json!({"type": "array", "items": {"type": "integer"}});
         let mut shape = json!({"type": "object", "required": ["parts", "enough"], "properties": {
@@ -293,27 +337,26 @@ impl Asker {
         let mut input = json!({"task": ANSWER, "question": question, "saved": saved});
         input["earlier"] = recent.iter().map(|t| t.with_rows(&ids)).collect();
         // Only then can the answer propose anything.
-        if terms.filing {
+        if filing {
             let closed = db.closed_folders()?;
-            input["task"] = format!("{ANSWER}\n{FILE}").into();
-            input["folders"] = json!({"posts": db.paths_of(Section::Posts)?, "runbooks": db.paths_of(Section::Runbooks)?});
+            input["task"] = format!("{ANSWER}\n{}", changing::TASK).into();
+            input["folders"] = json!({"posts": db.counts_of(Section::Posts)?, "runbooks": db.counts_of(Section::Runbooks)?});
             input["closed"] = json!(closed);
             shape["required"] = json!(["parts", "enough", "changes"]);
-            shape["properties"]["changes"] = json!({"type": "array", "items": {"type": "object",
-                "required": ["section", "folder", "move", "rows"], "properties": {
-                    "section": {"enum": ["posts", "runbooks"]}, "folder": {"type": "string"},
-                    "move": {"type": "boolean"}, "rows": integers}}});
+            shape["properties"]["changes"] = changing::shape();
         }
         let mut reply: Reply = serde_json::from_value(self.ask(claude, &input, shape)?)?;
-        let changes = if terms.filing {
-            std::mem::take(&mut reply.changes)
-        } else {
-            Vec::new()
-        };
+        let wishes = std::mem::take(&mut reply.changes);
         let mut answer = checked(reply, &ids);
-        answer.filing = terms.filing;
-        for change in changes {
-            db.propose(change, &ids, cut, &mut answer)?;
+        answer.filing = filing;
+        if filing {
+            let (changes, refused) = db.propose(wishes, &ids)?;
+            answer.changes = changes;
+            let parts = refused.into_iter().map(|text| Part {
+                text,
+                sources: Vec::new(),
+            });
+            answer.parts.extend(parts);
         }
         if answer.parts.is_empty() && answer.changes.is_empty() {
             return Err("Claude gave an empty answer. Ask again.".into());
@@ -323,6 +366,45 @@ impl Asker {
         }
         db.keep_answer(conversation, question, &answer, claude.used())
     }
+
+    /// Goes through everything that was found, in parts that fit, and returns what can belong to the answer.
+    fn pick(
+        &self,
+        claude: &Claude,
+        question: &str,
+        recent: &[Turn],
+        ids: &[i64],
+        saved: Vec<Value>,
+    ) -> Result<Vec<i64>> {
+        let shape = json!({"type": "object", "required": ["rows"], "properties": {
+            "rows": {"type": "array", "items": {"type": "integer"}}}});
+        let earlier: Vec<Value> = recent.iter().map(|t| t.with_rows(ids)).collect();
+        let mut kept = Vec::new();
+        let mut rest = &saved[..];
+        while !rest.is_empty() {
+            let mut used = 0;
+            let fits = rest.iter().take_while(|about| {
+                used += about.to_string().len();
+                used <= ROOM
+            });
+            let count = fits.count().max(1);
+            let (part, later) = rest.split_at(count);
+            let input =
+                json!({"task": PICK, "question": question, "earlier": earlier, "saved": part});
+            let picked = self.ask(claude, &input, shape.clone())?;
+            let rows: Vec<i64> = serde_json::from_value(picked["rows"].clone())?;
+            kept.extend(posts_at(&rows, ids));
+            rest = later;
+            self.state().status.read = ids.len() - rest.len();
+        }
+        let mut seen = HashSet::new();
+        kept.retain(|id| seen.insert(*id));
+        Ok(kept)
+    }
+}
+
+fn size(saved: &[Value]) -> usize {
+    saved.iter().map(|about| about.to_string().len()).sum()
 }
 
 impl Answer {
@@ -344,12 +426,13 @@ impl Turn {
         let changes = self.answer.changes.iter();
         json!({"question": self.question,
                "parts": parts.map(|p| json!({"text": p.text, "rows": rows(&p.sources)})).collect::<Vec<_>>(),
-               "proposed": changes.map(|c| json!({"folder": c.folder, "rows": rows(&c.posts)})).collect::<Vec<_>>()})
+               "proposed": changes.map(|c| json!({"do": c.act, "folder": c.folder, "to": c.to, "rows": rows(&c.posts),
+                                                  "applied": c.applied.is_some()})).collect::<Vec<_>>()})
     }
 }
 
 /// The posts of the rows that were offered, each once.
-fn posts_at(rows: &[i64], offered: &[i64]) -> Vec<i64> {
+pub(crate) fn posts_at(rows: &[i64], offered: &[i64]) -> Vec<i64> {
     let mut seen = HashSet::new();
     let post = |row: &i64| offered.get(usize::try_from(*row).ok()?).copied();
     let posts = rows.iter().filter_map(post);
@@ -363,6 +446,7 @@ fn checked(reply: Reply, offered: &[i64]) -> Answer {
         enough: reply.enough,
         changes: Vec::new(),
         filing: false,
+        plan: None,
         parts: parts
             .filter(|p| !p.text.trim().is_empty())
             .map(|p| Part {
@@ -371,26 +455,6 @@ fn checked(reply: Reply, offered: &[i64]) -> Answer {
             })
             .collect(),
     }
-}
-
-/// The path as the folders spell it, as far as they are there already.
-fn spelled(path: &str, known: &[String]) -> Result<String> {
-    let mut found = String::new();
-    for name in path.split(SEPARATOR.trim()).map(str::trim) {
-        if name.is_empty() || name.chars().count() > NAME {
-            return Err("Claude named no usable folder. Ask again and name one.".into());
-        }
-        let next = match found.as_str() {
-            "" => name.to_string(),
-            parent => format!("{parent}{SEPARATOR}{name}"),
-        };
-        found = known
-            .iter()
-            .find(|k| ai::same(k, &next))
-            .cloned()
-            .unwrap_or(next);
-    }
-    Ok(found)
 }
 
 /// The full-text search for one term. Short words must match whole, because "art" is also the start of "article". Several
@@ -430,7 +494,7 @@ impl Db {
 
     /// Posts that match any of the terms or are in one of the folders, best first. Each search gives a ranking, and a post gets
     /// more for a high rank and for a term that few posts match.
-    fn find(&self, terms: &[String], folders: &[i64], most: usize) -> Result<Vec<i64>> {
+    fn find(&self, terms: &[String], folders: &[i64]) -> Result<Vec<i64>> {
         let all: i64 = self
             .conn
             .query_row("SELECT count(*) FROM posts", [], |r| r.get(0))?;
@@ -484,7 +548,6 @@ impl Db {
         }
         let mut found: Vec<(i64, f64)> = scores.into_iter().collect();
         found.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
-        found.truncate(most + 1);
         Ok(found.into_iter().map(|(id, _)| id).collect())
     }
 
@@ -494,13 +557,36 @@ impl Db {
         Ok(found.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// What Claude reads of a post.
+    /// All posts, or those that are in no folder, the newest first.
+    fn newest(&self, unsorted: bool) -> Result<Vec<i64>> {
+        let sql = format!(
+            "SELECT id FROM posts WHERE NOT ? OR id NOT IN ({IN_POST_FOLDERS}) ORDER BY saved_at DESC, id"
+        );
+        let mut statement = self.conn.prepare(&sql)?;
+        let found = statement.query_map([unsorted], |r| r.get(0))?;
+        Ok(found.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// What Claude reads of the posts: the first `full` with the start of their runbook, the others with `length` characters
+    /// of their caption.
+    fn describe_all(
+        &self,
+        ids: &[i64],
+        paths: &HashMap<i64, &str>,
+        full: usize,
+        length: usize,
+    ) -> Result<Vec<Value>> {
+        let each = ids.iter().enumerate();
+        each.map(|(row, id)| self.describe(row, *id, paths, (row >= full).then_some(length)))
+            .collect()
+    }
+
     fn describe(
         &self,
         row: usize,
         id: i64,
         paths: &HashMap<i64, &str>,
-        short: bool,
+        short: Option<usize>,
     ) -> Result<Value> {
         let post = self.post(id)?;
         let folders: Vec<&str> = post
@@ -509,10 +595,10 @@ impl Db {
             .filter_map(|g| paths.get(g).copied())
             .collect();
         let mut about = json!({"row": row, "creator": post.creator, "kind": post.kind, "folders": folders,
-                               "caption": start_of(&post.caption, if short { 250 } else { 600 })});
+                               "caption": start_of(&post.caption, short.unwrap_or(600))});
         if let Some(runbook) = self.runbook(id)? {
             about["runbook"] = json!({"title": runbook.title, "summary": runbook.summary});
-            if !short {
+            if short.is_none() {
                 let text = self.runbook_text(id)?;
                 about["runbook"]["overview"] = start_of(&text.overview, 400).into();
                 about["runbook"]["steps"] = start_of(&text.steps, 900).into();
@@ -522,7 +608,7 @@ impl Db {
     }
 
     /// Posts that are gone are left out.
-    fn sources(&self, ids: &[i64]) -> Result<Vec<Source>> {
+    pub(crate) fn sources(&self, ids: &[i64]) -> Result<Vec<Source>> {
         let mut found = Vec::new();
         for id in ids {
             let Ok(post) = self.post(*id) else { continue };
@@ -608,19 +694,22 @@ impl Db {
             }
             let mut changes = Vec::new();
             for change in &turn.answer.changes {
-                changes.push(self.change_now(change)?);
+                changes.push(self.change_now(change, &turn.answer.changes)?);
             }
             turns.push(
-                json!({"id": turn.id, "changes": changes, "filing": turn.answer.filing, "question": turn.question, "enough": turn.answer.enough, "parts": parts,
+                json!({"id": turn.id, "changes": changes, "plan": turn.answer.plan.map(|p| self.offer_now(p)).transpose()?, "filing": turn.answer.filing, "question": turn.question, "enough": turn.answer.enough, "parts": parts,
                               "asked_at": turn.asked_at, "used": turn.used}),
             );
         }
         Ok(json!({"id": id, "turns": turns}))
     }
 
-    fn paths_of(&self, section: Section) -> Result<Vec<String>> {
-        let groups = self.groups(section)?;
-        Ok(groups.into_iter().map(|g| g.path).collect())
+    /// The folders with the number of items in each and in those inside it.
+    fn counts_of(&self, section: Section) -> Result<Vec<Value>> {
+        let groups = self.groups(section)?.into_iter();
+        Ok(groups
+            .map(|g| json!({"folder": g.path, "items": g.count}))
+            .collect())
     }
 
     /// Top-level folders that have folders inside them. They hold no posts themselves.
@@ -635,100 +724,93 @@ impl Db {
         Ok(closed)
     }
 
-    /// Adds what Claude proposes to the answer, as far as the library allows it.
-    fn propose(
-        &self,
-        change: ReplyChange,
-        offered: &[i64],
-        cut: bool,
-        answer: &mut Answer,
-    ) -> Result<()> {
-        let section = change.section;
-        let mut posts = posts_at(&change.rows, offered);
-        if section == Section::Runbooks {
-            let mut made = Vec::new();
-            for id in posts {
-                if self.runbook(id)?.is_some() {
-                    made.push(id);
-                }
-            }
-            posts = made;
+    /// The plan that a question asks for, if there is enough to plan. Otherwise the wish can still be met with single changes.
+    fn offer(&self, terms: &Terms) -> Result<Option<Offer>> {
+        if terms.wants != Wants::Plan {
+            return Ok(None);
         }
-        let folder = spelled(&change.folder, &self.paths_of(section)?)?;
-        if posts.is_empty() {
-            return Ok(());
+        let section = terms.section;
+        let asked = terms.within.trim();
+        let mut groups = self.groups(section)?.into_iter();
+        let within = groups.find(|g| ai::same(&g.path, asked)).map(|g| Within {
+            id: g.id,
+            path: g.path,
+        });
+        if within.is_none() && !asked.is_empty() {
+            return Ok(None);
         }
-        let groups = self.groups(section)?;
-        let id = groups.iter().find(|g| g.path == folder).map(|g| g.id);
-        let top = !folder.contains(SEPARATOR);
-        if top && id.is_some() && groups.iter().any(|g| g.parent == id) {
-            answer.parts.push(Part {
-                text: format!("**{folder}** has folders inside it, so it holds no {} itself. Say which of them to use, or name a new one.", section.name()),
-                sources: Vec::new(),
-            });
-            return Ok(());
-        }
-        let moves = change.moves;
-        // Two for one folder would be one button too many.
-        let known = answer.changes.iter_mut();
-        match known
-            .into_iter()
-            .find(|c| (c.section, &c.folder, c.moves) == (section, &folder, moves))
-        {
-            Some(known) => {
-                posts.retain(|id| !known.posts.contains(id));
-                known.posts.extend(posts);
-            }
-            None => answer.changes.push(Change {
-                section,
-                folder,
-                moves,
-                posts,
-                cut,
-            }),
-        }
-        Ok(())
+        let size = self.tidy_size(section, within.as_ref().map(|w| w.id))?;
+        let note = terms.note.trim().to_string();
+        Ok(size.enough.then_some(Offer {
+            section,
+            within,
+            note,
+        }))
     }
 
-    /// A proposed change beside how the library is now, so that it is right after an undo too.
-    fn change_now(&self, change: &Change) -> Result<Value> {
-        let groups = self.groups(change.section)?;
-        let folder = groups.iter().find(|g| g.path == change.folder);
-        let sources = self.sources(&change.posts)?;
-        let mut placed = Vec::new();
-        for source in &sources {
-            let id = source.post.id;
-            let mine = match change.section {
-                Section::Posts => source.post.groups.clone(),
-                Section::Runbooks => self.runbook(id)?.map(|r| r.groups).unwrap_or_default(),
-            };
-            let inside = folder.is_some_and(|f| mine.contains(&f.id));
-            if inside && (!change.moves || mine.len() == 1) {
-                placed.push(id);
-            }
-        }
+    /// The offer beside how the library is now. Without `size` there is nothing left to plan.
+    fn offer_now(&self, offer: Offer) -> Result<Value> {
+        let groups = self.groups(offer.section)?;
+        let within = offer.within.map(|w| {
+            let now = groups.iter().find(|g| g.id == w.id);
+            (now.map(|g| g.id), now.map_or(w.path, |g| g.path.clone()))
+        });
+        let size: Option<Size> = match &within {
+            Some((None, _)) => None,
+            Some((id, _)) => Some(self.tidy_size(offer.section, *id)?),
+            None => Some(self.tidy_size(offer.section, None)?),
+        };
+        let (id, path) = within.unzip();
         Ok(
-            json!({"section": change.section, "path": change.folder, "folder": folder.map(|f| f.id), "moves": change.moves,
-                  "cut": change.cut, "sources": sources, "placed": placed}),
+            json!({"section": offer.section, "within": id.flatten(), "path": path, "note": offer.note,
+                  "size": size.filter(|s| s.enough)}),
         )
     }
 
-    /// Does what an answer proposed, for those of its posts that the owner kept. It is one change that can be undone.
-    pub fn apply_change(&mut self, question: i64, index: usize, posts: &[i64]) -> Result<()> {
+    /// Does what an answer proposed, as far as the owner kept it. It is one change that can be undone.
+    pub fn apply_changes(&mut self, question: i64, picks: &[Pick]) -> Result<()> {
         let sql = "SELECT answer FROM questions WHERE id = ?";
         let found = self.conn.query_row(sql, [question], |r| r.get(0));
         let text: String = found
             .optional()?
             .ok_or("That conversation no longer exists.")?;
-        let answer: Answer = serde_json::from_str(&text)?;
-        let change = answer
-            .changes
-            .get(index)
-            .ok_or("There is no such change.")?;
-        if posts.is_empty() || !posts.iter().all(|id| change.posts.contains(id)) {
-            return Err("Choose some of the posts shown.".into());
+        let mut answer: Answer = serde_json::from_str(&text)?;
+        let mut kept = BTreeMap::new();
+        for pick in picks {
+            let change = answer
+                .changes
+                .get(pick.change)
+                .ok_or("There is no such change.")?;
+            let about_posts = change.act.is_about_posts();
+            let known = pick.posts.iter().all(|id| change.posts.contains(id));
+            if !known || about_posts == pick.posts.is_empty() {
+                return Err("Choose some of the posts shown.".into());
+            }
+            for post in &pick.posts {
+                self.post(*post)?;
+            }
+            let posts = pick.posts.clone();
+            kept.insert(
+                pick.change,
+                Change {
+                    posts,
+                    ..change.clone()
+                },
+            );
         }
-        self.put(posts, change.section, &change.folder, change.moves)
+        if kept.is_empty() {
+            return Err("Choose what to change.".into());
+        }
+        let (places, changes): (Vec<usize>, Vec<Change>) = kept.into_iter().unzip();
+        self.edit(&changing::label(&changes), |tx| {
+            let done = changing::run(tx, &changes)?;
+            for (place, applied) in places.into_iter().zip(done) {
+                answer.changes[place].applied = Some(applied);
+            }
+            let sql = "UPDATE questions SET answer = ? WHERE id = ?";
+            tx.execute(sql, params![serde_json::to_string(&answer)?, question])?;
+            Ok(())
+        })
     }
 
     pub fn forget_conversation(&self, id: i64) -> Result<()> {
@@ -783,7 +865,7 @@ mod tests {
 
     fn captions(db: &Db, terms: &[&str], folders: &[i64]) -> Vec<String> {
         let terms: Vec<String> = terms.iter().map(|t| t.to_string()).collect();
-        let ids = db.find(&terms, folders, OFFERED).unwrap();
+        let ids = db.find(&terms, folders).unwrap();
         ids.iter().map(|id| db.post(*id).unwrap().caption).collect()
     }
 
@@ -809,10 +891,7 @@ mod tests {
         let (_, db, _, _) = setup("ask-hashtag", "true");
         let sql = "UPDATE posts_fts SET hashtags = 'marinebiology' WHERE rowid = 1";
         db.conn.execute(sql, []).unwrap();
-        assert_eq!(
-            db.find(&["marine biology".into()], &[], OFFERED).unwrap(),
-            [1]
-        );
+        assert_eq!(db.find(&["marine biology".into()], &[]).unwrap(), [1]);
     }
 
     #[test]
@@ -820,7 +899,7 @@ mod tests {
         let (_, db, _, _) = setup("ask-runbook", "true");
         let groups = db.groups(Section::Posts).unwrap();
         let folder = groups.iter().find(|g| g.count > 0).unwrap();
-        let inside = db.find(&[], &[folder.id], OFFERED).unwrap();
+        let inside = db.find(&[], &[folder.id]).unwrap();
         assert_eq!(inside.len() as i64, folder.count);
         made::tables(&db);
         let post = db.post(1).unwrap();
@@ -833,11 +912,10 @@ mod tests {
             "Quagga",
         );
         assert_eq!(
-            db.find(&["zebra".into(), "quagga".into()], &[], OFFERED)
-                .unwrap(),
+            db.find(&["zebra".into(), "quagga".into()], &[]).unwrap(),
             [1]
         );
-        assert_eq!(db.find(&["Street art".into()], &[], OFFERED).unwrap(), [1]);
+        assert_eq!(db.find(&["Street art".into()], &[]).unwrap(), [1]);
     }
 
     #[test]
@@ -913,7 +991,7 @@ mod tests {
 
     /// The library with an answer that proposes `changes`. The question for "miso" offers the noodles first.
     fn proposing(name: &str, changes: Value) -> (Db, i64, Vec<i64>, std::path::PathBuf) {
-        let words = json!({"terms": ["miso", "pasta", "hike"], "folders": [], "filing": true});
+        let words = json!({"terms": ["miso", "pasta", "hike"], "folders": [], "wants": "folders"});
         let answer = json!({"enough": true, "parts": [{"text": "These fit.", "rows": []}], "changes": changes});
         let (db, worker, dir) = library(name, &says(&words), &says(&answer));
         worker.asker.start("Put them in a folder", None).unwrap();
@@ -927,13 +1005,23 @@ mod tests {
         db.conversation(talk).unwrap()["turns"][0]["changes"][0].clone()
     }
 
+    fn all_paths(db: &Db, section: Section) -> Vec<String> {
+        let groups = db.groups(section).unwrap().into_iter();
+        groups.map(|g| g.path).collect()
+    }
+
+    fn apply(db: &mut Db, talk: i64, change: usize, posts: &[i64]) -> Result<()> {
+        let posts = posts.to_vec();
+        db.apply_changes(talk, &[Pick { change, posts }])
+    }
+
     fn paths(db: &Db) -> Vec<String> {
-        db.paths_of(Section::Posts).unwrap()
+        all_paths(db, Section::Posts)
     }
 
     #[test]
     fn a_proposed_folder_is_made_only_when_the_owner_applies_it() {
-        let changes = json!([{"section": "posts", "folder": " Dinner / Quick ", "move": false, "rows": [0, 1, 1, 99, -1]}]);
+        let changes = json!([{"do": "add_posts", "section": "posts", "folder": " Dinner / Quick ", "to": "", "rows": [0, 1, 1, 99, -1]}]);
         let (mut db, talk, offered, _) = proposing("file-new", changes);
         let (before, was) = (paths(&db), db.post(offered[0]).unwrap().groups);
         let shown = change(&db, talk);
@@ -948,7 +1036,7 @@ mod tests {
         );
         assert!(db.undo_label().unwrap().is_none(), "nothing has changed");
         // The owner keeps one of the two.
-        db.apply_change(talk, 0, &offered[..1]).unwrap();
+        apply(&mut db, talk, 0, &offered[..1]).unwrap();
         assert!(paths(&db).contains(&"Dinner / Quick".to_string()));
         assert_eq!(db.undo_label().unwrap().unwrap(), "Added 1 post to Quick");
         assert_eq!(db.post(offered[0]).unwrap().groups.len(), was.len() + 1);
@@ -959,14 +1047,14 @@ mod tests {
         db.redo().unwrap();
         assert_eq!(change(&db, talk)["placed"], json!(offered[..1]));
         // Applying again makes no second folder.
-        db.apply_change(talk, 0, &offered[..2]).unwrap();
+        apply(&mut db, talk, 0, &offered[..2]).unwrap();
         assert_eq!(paths(&db).iter().filter(|p| p.contains("Quick")).count(), 1);
     }
 
     #[test]
     fn a_folder_that_is_there_is_used_as_it_is_spelled_and_a_move_takes_posts_out() {
-        let changes = json!([{"section": "posts", "folder": "travel", "move": true, "rows": [0]},
-            {"section": "posts", "folder": "Travel", "move": true, "rows": [0, 1]}]);
+        let changes = json!([{"do": "move_posts", "section": "posts", "folder": "travel", "to": "", "rows": [0]},
+            {"do": "move_posts", "section": "posts", "folder": "Travel", "to": "", "rows": [0, 1]}]);
         let (mut db, talk, offered, _) = proposing("file-known", changes);
         let before = paths(&db);
         assert_eq!(
@@ -977,7 +1065,7 @@ mod tests {
             1
         );
         assert_eq!(change(&db, talk)["path"], "Travel");
-        db.apply_change(talk, 0, &offered[..2]).unwrap();
+        apply(&mut db, talk, 0, &offered[..2]).unwrap();
         assert_eq!(paths(&db), before);
         let travel = db
             .groups(Section::Posts)
@@ -994,20 +1082,20 @@ mod tests {
 
     #[test]
     fn refuses_what_the_answer_did_not_propose() {
-        let changes = json!([{"section": "posts", "folder": "Dinner", "move": false, "rows": [0]}]);
+        let changes = json!([{"do": "add_posts", "section": "posts", "folder": "Dinner", "to": "", "rows": [0]}]);
         let (mut db, talk, offered, _) = proposing("file-refuse", changes);
-        assert!(db.apply_change(talk, 0, &[]).is_err());
-        assert!(db.apply_change(talk, 0, &offered[..2]).is_err());
-        assert!(db.apply_change(talk, 1, &offered[..1]).is_err());
-        assert!(db.apply_change(99, 0, &offered[..1]).is_err());
+        assert!(apply(&mut db, talk, 0, &[]).is_err());
+        assert!(apply(&mut db, talk, 0, &offered[..2]).is_err());
+        assert!(apply(&mut db, talk, 1, &offered[..1]).is_err());
+        assert!(apply(&mut db, 99, 0, &offered[..1]).is_err());
         assert!(!paths(&db).contains(&"Dinner".to_string()));
     }
 
     #[test]
     fn a_folder_that_holds_folders_gets_no_posts() {
-        let words = says(&json!({"terms": ["miso"], "folders": [], "filing": true}));
+        let words = says(&json!({"terms": ["miso"], "folders": [], "wants": "folders"}));
         let answer = says(&json!({"enough": true, "parts": [], "changes": [
-            {"section": "posts", "folder": "Food", "move": false, "rows": [0]}]}));
+            {"do": "add_posts", "section": "posts", "folder": "Food", "to": "", "rows": [0]}]}));
         let (mut db, worker, dir) = library("file-closed", &words, &answer);
         let food = db
             .groups(Section::Posts)
@@ -1032,24 +1120,18 @@ mod tests {
 
     #[test]
     fn a_runbook_folder_takes_only_posts_with_a_runbook() {
-        let words = says(&json!({"terms": ["miso", "pasta"], "folders": [], "filing": true}));
+        let words = says(&json!({"terms": ["miso", "pasta"], "folders": [], "wants": "folders"}));
         let answer = says(&json!({"enough": true, "parts": [], "changes": [
-            {"section": "runbooks", "folder": "Meals", "move": false, "rows": [0, 1, 2]}]}));
+            {"do": "add_posts", "section": "runbooks", "folder": "Meals", "to": "", "rows": [0, 1, 2]}]}));
         let (mut db, worker, _) = library("file-runbooks", &words, &answer);
         made::tables(&db);
-        let post = db
-            .post(db.find(&["miso".into()], &[], OFFERED).unwrap()[0])
-            .unwrap();
+        let post = db.post(db.find(&["miso".into()], &[]).unwrap()[0]).unwrap();
         made::add(&db, &post.shortcode, "Miso noodles", "food", &[], "");
         worker.asker.start("Make a runbook folder", None).unwrap();
         let talk = finish(&worker).conversation.unwrap();
         assert_eq!(change(&db, talk)["sources"].as_array().unwrap().len(), 1);
-        db.apply_change(talk, 0, &[post.id]).unwrap();
-        assert!(
-            db.paths_of(Section::Runbooks)
-                .unwrap()
-                .contains(&"Meals".to_string())
-        );
+        apply(&mut db, talk, 0, &[post.id]).unwrap();
+        assert!(all_paths(&db, Section::Runbooks).contains(&"Meals".to_string()));
         assert!(!paths(&db).contains(&"Meals".to_string()));
         assert_eq!(change(&db, talk)["placed"], json!([post.id]));
     }
@@ -1058,7 +1140,7 @@ mod tests {
     fn an_ordinary_question_cannot_propose_a_change() {
         let answer = says(
             &json!({"enough": true, "parts": [{"text": "Miso", "rows": [0]}], "changes": [
-            {"section": "posts", "folder": "Spam", "move": true, "rows": [0]}]}),
+            {"do": "move_posts", "section": "posts", "folder": "Spam", "to": "", "rows": [0]}]}),
         );
         let (db, worker, dir) = library("file-not-asked", &terms(&["miso"], &[]), &answer);
         worker.asker.start("What can I cook?", None).unwrap();
@@ -1197,5 +1279,331 @@ mod tests {
         assert_eq!(worker.status().prompts.len(), 1);
         assert!(db.conversations().unwrap().is_empty());
         worker.stop();
+    }
+
+    /// Does all that was proposed, with every post.
+    fn apply_all(db: &mut Db, talk: i64) -> Result<()> {
+        let turn = &db.conversation(talk).unwrap()["turns"][0];
+        let changes = turn["changes"].as_array().unwrap().iter().enumerate();
+        let picks: Vec<Pick> = changes
+            .map(|(change, c)| {
+                let sources = c["sources"].as_array().into_iter().flatten();
+                let posts = sources.map(|s| s["id"].as_i64().unwrap()).collect();
+                Pick { change, posts }
+            })
+            .collect();
+        db.apply_changes(talk, &picks)
+    }
+
+    fn states(db: &Db, talk: i64) -> Vec<String> {
+        let turn = &db.conversation(talk).unwrap()["turns"][0];
+        let changes = turn["changes"].as_array().unwrap().iter();
+        changes
+            .map(|c| c["state"].as_str().unwrap().into())
+            .collect()
+    }
+
+    fn wish(act: &str, folder: &str, to: &str) -> Value {
+        json!({"do": act, "section": "posts", "folder": folder, "to": to, "rows": []})
+    }
+
+    fn id(db: &Db, path: &str) -> i64 {
+        let groups = db.groups(Section::Posts).unwrap();
+        groups.iter().find(|g| g.path == path).unwrap().id
+    }
+
+    #[test]
+    fn folder_changes_are_done_in_order_as_one_step() {
+        let changes = json!([
+            wish("rename_folder", "food", "Meals"),
+            wish("move_folder", "Travel", "Food / Trips"),
+            wish("create_folder", "Later", ""),
+            {"do": "add_posts", "section": "posts", "folder": "Food / Trips / Soup", "to": "", "rows": [0]},
+        ]);
+        let (mut db, talk, offered, _) = proposing("change-order", changes);
+        let before = paths(&db);
+        let travel = db.groups(Section::Posts).unwrap();
+        let travel = travel.iter().find(|g| g.path == "Travel").unwrap().count;
+        assert_eq!(states(&db, talk), ["open"; 4]);
+        assert!(change(&db, talk)["to"] == "Meals" && change(&db, talk)["path"] == "Food");
+        apply_all(&mut db, talk).unwrap();
+        let after = paths(&db);
+        for path in [
+            "Meals",
+            "Meals / Trips / Travel",
+            "Later",
+            "Meals / Trips / Soup",
+        ] {
+            assert!(after.contains(&path.to_string()), "{path} in {after:?}");
+        }
+        assert!(!after.contains(&"Food".to_string()) && !after.contains(&"Travel".to_string()));
+        assert_eq!(
+            db.undo_label().unwrap().unwrap(),
+            "Made 4 changes to folders"
+        );
+        assert_eq!(states(&db, talk), ["done"; 4], "also under their new names");
+        let soup = id(&db, "Meals / Trips / Soup");
+        assert!(db.post(offered[0]).unwrap().groups.contains(&soup));
+        let groups = db.groups(Section::Posts).unwrap();
+        let moved = groups.iter().find(|g| g.name == "Travel").unwrap();
+        assert_eq!(moved.count, travel);
+        db.undo().unwrap();
+        assert_eq!(paths(&db), before);
+        assert_eq!(states(&db, talk), ["open"; 4]);
+        db.redo().unwrap();
+        assert_eq!(states(&db, talk), ["done"; 4]);
+    }
+
+    #[test]
+    fn merges_into_a_new_folder_and_deletes_without_losing_posts() {
+        let changes = json!([
+            wish("merge_folder", "Food", "Everything"),
+            wish("merge_folder", "Travel", "Everything"),
+        ]);
+        let (mut db, talk, _, _) = proposing("change-merge", changes);
+        let (food, travel) = (id(&db, "Food"), id(&db, "Travel"));
+        let inside = |db: &Db, group: i64| -> HashSet<i64> {
+            db.find(&[], &[group]).unwrap().into_iter().collect()
+        };
+        let both: HashSet<i64> = &inside(&db, food) | &inside(&db, travel);
+        let all = db.newest(false).unwrap().len();
+        let shown = db.conversation(talk).unwrap()["turns"][0]["changes"].clone();
+        assert!(shown[0]["count"].as_u64().unwrap() > 0 && shown[0]["to_new"] == true);
+        assert_eq!(shown[0]["inside"], 0);
+        apply_all(&mut db, talk).unwrap();
+        let everything = id(&db, "Everything");
+        assert!(both.is_subset(&inside(&db, everything)));
+        assert_eq!(db.newest(false).unwrap().len(), all);
+        assert_eq!(states(&db, talk), ["done"; 2]);
+        // The number of a folder that is gone goes to no other, so the answer never speaks of a wrong one.
+        db.delete_group(everything).unwrap();
+        assert_eq!(db.newest(false).unwrap().len(), all, "only the folder goes");
+        db.conn.execute("DELETE FROM undo", []).unwrap();
+        let new = db.create_group("New", None, Section::Posts).unwrap();
+        assert!(new > everything);
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_done_undoes_the_whole_step() {
+        let changes = json!([
+            wish("create_folder", "Later", ""),
+            wish("rename_folder", "Food", "Travel")
+        ]);
+        let (mut db, talk, _, _) = proposing("change-fails", changes);
+        let before = paths(&db);
+        let why = apply_all(&mut db, talk).unwrap_err().to_string();
+        assert!(why.contains("already a folder named Travel"), "{why}");
+        assert_eq!(paths(&db), before);
+        assert_eq!(states(&db, talk), ["open"; 2]);
+        assert!(db.apply_changes(talk, &[]).is_err());
+        // What was kept of it still works alone.
+        apply(&mut db, talk, 0, &[]).unwrap();
+        assert_eq!(states(&db, talk), ["done", "open"]);
+    }
+
+    #[test]
+    fn says_what_is_not_possible_and_proposes_the_rest() {
+        let changes = json!([
+            wish("delete_folder", "Nowhere", ""),
+            wish("move_folder", "Food", "Food / Soup"),
+            wish("merge_folder", "Travel", "Travel"),
+            wish("create_folder", "Travel", ""),
+            wish("rename_folder", "Food", "Food"),
+            wish("move_folder", "Food", ""),
+            wish("delete_folder", "Travel", ""),
+        ]);
+        let (db, talk, _, _) = proposing("change-refused", changes);
+        let turn = &db.conversation(talk).unwrap()["turns"][0];
+        assert_eq!(turn["changes"].as_array().unwrap().len(), 1);
+        let said = turn["parts"].to_string();
+        for part in [
+            "no folder **Nowhere**",
+            "cannot go into itself",
+            "cannot be merged into itself",
+            "already a folder **Travel**",
+        ] {
+            assert!(said.contains(part), "{part} in {said}");
+        }
+    }
+
+    #[test]
+    fn takes_posts_out_of_one_folder() {
+        let changes = json!([{"do": "take_out_posts", "section": "posts", "folder": "Food", "to": "", "rows": [0, 1, 2, 3]}]);
+        let (mut db, talk, offered, _) = proposing("change-out", changes);
+        let food = id(&db, "Food");
+        let shown = change(&db, talk);
+        let post = shown["sources"][0]["id"].as_i64().unwrap();
+        let held = |db: &Db, id: i64| db.post(id).unwrap().groups;
+        let only_food = offered.iter().all(|id| {
+            held(&db, *id).contains(&food)
+                || !shown["sources"]
+                    .to_string()
+                    .contains(&format!("\"id\":{id},"))
+        });
+        assert!(only_food, "only posts that are in it");
+        let before = held(&db, post);
+        apply(&mut db, talk, 0, &[post]).unwrap();
+        let left: Vec<i64> = before.into_iter().filter(|g| *g != food).collect();
+        assert_eq!(held(&db, post), left);
+        assert_eq!(change(&db, talk)["placed"], json!([post]));
+    }
+
+    #[test]
+    fn posts_that_are_sorted_leave_only_the_folder_they_were_in() {
+        let sorted = |from: &str| json!([{"do": "move_posts", "section": "posts", "folder": "Food / Soup", "to": "", "from": from, "rows": [0]}]);
+        let (mut db, talk, offered, _) = proposing("change-from", sorted("food"));
+        let (food, travel) = (id(&db, "Food"), id(&db, "Travel"));
+        let post = offered[0];
+        db.place(&[post], &[food, travel], &[], true).unwrap();
+        assert_eq!(change(&db, talk)["from"], "Food");
+        assert_eq!(change(&db, talk)["placed"], json!([]));
+        apply(&mut db, talk, 0, &[post]).unwrap();
+        let mut now = db.post(post).unwrap().groups;
+        now.sort_unstable();
+        let mut wanted = vec![travel, id(&db, "Food / Soup")];
+        wanted.sort_unstable();
+        assert_eq!(now, wanted);
+        assert_eq!(change(&db, talk)["placed"], json!([post]));
+        let (db, talk, _, _) = proposing("change-from-nowhere", sorted("Nowhere"));
+        assert_eq!(
+            change(&db, talk),
+            Value::Null,
+            "never out of all folders by mistake"
+        );
+    }
+
+    #[test]
+    fn offers_a_plan_when_the_choice_is_left_to_claude() {
+        let words = json!({"terms": [], "folders": [], "wants": "plan", "section": "posts", "within": "", "note": "By season."});
+        let (mut db, worker, dir) = library("change-plan", &says(&words), "exit 1");
+        worker
+            .asker
+            .start("Tidy my folders by season", None)
+            .unwrap();
+        let status = finish(&worker);
+        assert_eq!((status.ended, input(&dir).len()), (None, 1));
+        let talk = status.conversation.unwrap();
+        let plan = |db: &Db| db.conversation(talk).unwrap()["turns"][0]["plan"].clone();
+        let shown = plan(&db);
+        assert_eq!(
+            (&shown["note"], &shown["within"], &shown["path"]),
+            (&json!("By season."), &Value::Null, &Value::Null)
+        );
+        assert!(shown["size"]["folders"].as_u64().unwrap() > 1);
+        assert!(
+            db.tidy_plan(Section::Posts).unwrap().is_none(),
+            "nothing has started"
+        );
+        // A plan for one folder follows it, and ends with it.
+        let terms = |within: &str| Terms {
+            terms: Vec::new(),
+            folders: Vec::new(),
+            all: false,
+            unsorted: false,
+            wants: Wants::Plan,
+            section: Section::Posts,
+            within: within.into(),
+            note: String::new(),
+        };
+        let food = id(&db, "Food");
+        db.create_group("Soup", Some(food), Section::Posts).unwrap();
+        let offer = || db.offer(&terms("food")).unwrap().unwrap();
+        let (now, later) = (offer(), offer());
+        assert_eq!(db.offer_now(now).unwrap()["within"], food);
+        assert!(db.offer(&terms("Nowhere")).unwrap().is_none());
+        db.delete_group(food).unwrap();
+        let gone = db.offer_now(later).unwrap();
+        assert_eq!(
+            (&gone["path"], &gone["within"], &gone["size"]),
+            (&json!("Food"), &Value::Null, &Value::Null)
+        );
+    }
+
+    /// Adds posts about soup, so many that they do not fit in one request.
+    fn much_soup(db: &Db, count: i64) {
+        let caption = format!("Soup {}", "with bread ".repeat(60));
+        for id in 1001..1001 + count {
+            let sql =
+                "INSERT INTO posts VALUES (?1, 'P' || ?1, '', 'video', 'cook', ?2, '', 0, 1, 0, 0)";
+            db.conn.execute(sql, params![id, caption]).unwrap();
+            let sql = "INSERT INTO posts_fts (rowid, caption, creator, hashtags) VALUES (?, ?, 'cook', '')";
+            db.conn.execute(sql, params![id, caption]).unwrap();
+        }
+    }
+
+    #[test]
+    fn reads_everything_that_was_found() {
+        let answer = says(&json!({"enough": true, "parts": [{"text": "Soup", "rows": [199]}]}));
+        let (db, worker, dir) = library("ask-all", &terms(&["soup"], &[]), &answer);
+        much_soup(&db, 200);
+        worker.asker.start("Which soups?", None).unwrap();
+        let status = finish(&worker);
+        assert!(status.matches >= 200, "{}", status.matches);
+        let saved = input(&dir)[1]["saved"].as_array().unwrap().clone();
+        assert_eq!(saved.len(), status.matches);
+        let length = |row: usize| saved[row]["caption"].as_str().unwrap().len();
+        assert_eq!((length(0), length(saved.len() - 1)), (600, SHORT));
+        let kept = db.conversation(status.conversation.unwrap()).unwrap();
+        assert_eq!(
+            kept["turns"][0]["parts"][0]["sources"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn goes_through_a_very_large_result_in_parts() {
+        let words = says(&json!({"terms": [], "folders": [], "all": true}));
+        // Each part gives its first row, by number.
+        let answer = r#"case "$IN" in *"Do not write the answer"*) ROW=$(printf '%s' "$IN" | sed 's/.*"saved":\[{[^}]*"row":\([0-9]*\).*/\1/')
+echo "{\"structured_output\":{\"rows\":[$ROW]}}";; *) echo '{"structured_output":{"enough":true,"parts":[{"text":"Soup","rows":[0,1,2]}]}}';; esac"#;
+        let (db, worker, dir) = library("ask-parts", &words, answer);
+        much_soup(&db, 1800);
+        worker.asker.start("What is in all of it?", None).unwrap();
+        let status = finish(&worker);
+        assert_eq!(status.ended, None);
+        let asked = input(&dir);
+        let parts = &asked[1..asked.len() - 1];
+        assert!(parts.len() > 1);
+        let read: usize = parts
+            .iter()
+            .map(|p| p["saved"].as_array().unwrap().len())
+            .sum();
+        assert_eq!(
+            (read, status.read),
+            (status.matches, status.matches),
+            "each once"
+        );
+        assert!(
+            parts
+                .iter()
+                .all(|p| p["saved"].to_string().len() <= ROOM + 5000)
+        );
+        let last = asked.last().unwrap()["saved"].as_array().unwrap().len();
+        assert_eq!(last, parts.len(), "what was picked");
+    }
+
+    #[test]
+    fn finds_posts_that_are_in_no_folder() {
+        let words =
+            says(&json!({"terms": [], "folders": [], "unsorted": true, "wants": "folders"}));
+        let answer = says(
+            &json!({"enough": true, "parts": [{"text": "None fit.", "rows": []}], "changes": []}),
+        );
+        let (db, worker, dir) = library("ask-unsorted", &words, &answer);
+        much_soup(&db, 3);
+        worker.asker.start("Sort my unsorted posts", None).unwrap();
+        assert_eq!(finish(&worker).ended, None);
+        let saved = input(&dir)[1]["saved"].clone();
+        assert!(saved.as_array().unwrap().len() >= 3);
+        assert!(
+            saved
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["folders"] == json!([]))
+        );
     }
 }
