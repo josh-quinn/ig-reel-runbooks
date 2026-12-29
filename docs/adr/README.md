@@ -17,3 +17,4 @@ becomes "Superseded by NNNN".
 | [0009](0009-updates-through-a-program.md) | Update from Instagram through a program that the owner configures | Accepted |
 | [0010](0010-one-repository-and-app-without-the-generated-site.md) | One repository and one product, without the generated site | Accepted |
 | [0011](0011-let-instagram-bring-posts-and-the-app-place-them.md) | Let Instagram bring posts and the app place them | Accepted |
+| [0012](0012-serve-the-library-over-mcp-without-a-dependency.md) | Serve the library over MCP, for reading only and without a dependency | Accepted |

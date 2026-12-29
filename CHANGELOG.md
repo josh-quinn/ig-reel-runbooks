@@ -2,6 +2,7 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 ### Added
+- `reel-runbooks mcp` lets AI tools on your machine, such as Claude Code, search and read the library. It cannot change anything.
 - "Ask AI" can put posts in a folder: ask for it in words, check the posts it shows, and press the button. One Undo takes it back.
 - Every AI answer, plan and run shows the model, effort and the tokens in and out. `ai_effort` in the settings sets how hard Claude thinks.
 - The search box finds runbooks by tag and topic, and a click on a tag shows every runbook that has it.

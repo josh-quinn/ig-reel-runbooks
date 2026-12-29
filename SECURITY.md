@@ -17,6 +17,7 @@ Do not post exploit details in a public issue. Expect a first reply within a wee
 | The app | Listens on 127.0.0.1 only. It loads Instagram's player only when you press play on a post. |
 | App Update | Off until you name a program in `update_command`. The app holds no login; what that program does is yours to check. |
 | App AI | Runs only when you ask, through your own Claude Code with its tools off. Prompts send caption, comments, creator and any transcript. "Ask AI" sends your question, the last questions and answers of that conversation, your folder names, and creator, type, folders, the start of the caption and the start of the runbook of up to 45 posts that fit, or less text of up to 120 when you ask for a folder. What it proposes for folders happens only when you press the button. Folder suggestions send creator, type, the start of the caption and your folder names. "Make runbooks" and "Develop with AI" send what note writing sends; "Develop with AI" adds the comments. |
+| Other AI tools | Off until you add `reel-runbooks mcp` to one. It opens the database for reading only and no network port. What the tool reads, such as captions, comments and transcripts, goes to the AI behind it. That text is written by strangers and can try to steer the AI; the server marks it as data, which is no guarantee. |
 | Config | `config.yaml` and `app.yaml` in `~/.config/jq-tools/reel-runbooks/`, created once, never rewritten. |
 
 ## Read this before running a command from a note

@@ -122,6 +122,14 @@ Prints the number of reels in each status (`saved`, `downloaded`, `extracted`, `
 reel-runbooks status
 ```
 
+## mcp
+
+Lets AI tools search and read the library. They start it themselves; do not run it in a sync.
+
+```
+reel-runbooks mcp
+```
+
 ## migrate
 
 One-time import of the old file layout (`processed.json`, `manifest.json`, bundles, notes) into the database; after it nothing reads those files. Backs up an existing database, never touches the old files, prints counts per status, `warnings` and `differences` (notes whose rebuilt text differs from the old note). Running it again adds nothing.
