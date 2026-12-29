@@ -8,17 +8,17 @@
   const all = new Map(data.posts.map((post) => [post.id, post]));
   const code = data.folders.Code;
   const others = Object.entries(data.folders).filter(([name]) => name !== "Code");
-  const groups = data.postGroups.groups.map((g) => ({ ...g, parent: null }));
+  const groups = data.postGroups.groups.map(({ id, name, icon }) => ({ id, name, icon, parent: null, position: null }));
   const named = (name) => groups.find((g) => g.name === name)?.id;
   const home = new Map(Object.entries(data.folders).flatMap(([name, ids]) => ids.map((id) => [id, named(name)])));
   // Two posts of each other folder, and two of code, arrive unsorted, so there is something to organise.
   const loose = new Set([...others.flatMap(([, ids]) => ids.slice(2)), ...code.slice(7)]);
   const state = {
     here: new Map(code.slice(0, 5).map((id) => [id, [home.get(id)]])),
-    groups: groups.filter((g) => g.name === "Code"),
+    groups: groups.filter((g) => g.name === "Code").map((g) => ({ ...g })), tidy: null,
     books: new Set(code.slice(0, 5).filter((id) => data.runbook[id])),
-    results: {}, proposals: [], undo: null, nextId: 100000,
-    status: { prompts: [], organising: null, errors: {}, organise_message: null },
+    results: {}, proposals: [], undo: [], nextId: 100000,
+    status: { prompts: [], organising: null, tidying: null, errors: {}, organise_message: null },
     making: { queue: [], step: "", made: [], failed: {}, ended: null },
   };
   window.demo = state;
@@ -47,20 +47,17 @@
   };
   const waiting = () => posts().filter((p) => code.includes(p.id) && !state.books.has(p.id));
   const remember = (label) => {
-    const before = [structuredClone([...state.here]), structuredClone(state.groups)];
-    state.undo = { label, back: () => { state.here = new Map(before[0]); state.groups = before[1]; } };
+    const before = structuredClone([[...state.here], state.groups]);
+    state.undo.push({ label, back: () => { state.here = new Map(before[0]); state.groups = before[1]; } });
+    if (state.undo.length > 20) state.undo.shift();
   };
   const later = (seconds, work) => setTimeout(work, seconds * 1000);
   const answer = (body) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-  const folder = (name, parent = null, icon = "folder") => {
-    const made = { id: state.nextId++, name, parent, icon, path: name };
-    state.groups.push(made);
-    return made.id;
-  };
+  const folders = window.demoFolders({ state, all, code: named("Code"), others: others.map(([name]) => named(name)), remember, later });
 
   function upload() {
     let added = 0;
-    for (const g of groups) if (!state.groups.some((have) => have.id === g.id)) state.groups.push(g);
+    for (const g of groups) if (!state.groups.some((have) => have.id === g.id)) state.groups.push({ ...g });
     for (const [id] of all) {
       if (state.here.has(id)) continue;
       state.here.set(id, loose.has(id) ? [] : [home.get(id)]);
@@ -80,9 +77,9 @@
         return step(done + 1);
       }
       state.status.organising = null;
-      state.proposals = unsorted.map((p) => {
-        const into = groups.find((g) => g.id === home.get(p.id));
-        return { id: state.nextId++, post: p.id, into: into.id, creator: p.creator, caption: p.caption, change: `Add to ${into.name}` };
+      state.proposals = unsorted.flatMap((p) => {
+        const into = folders.list().find((g) => g.id === folders.placeFor(p.id, home.get(p.id)))?.path;
+        return into ? [{ id: state.nextId++, post: p.id, from: null, into, creator: p.creator, caption: p.caption, change: `Unsorted → ${into}` }] : [];
       });
       if (!unsorted.length) state.status.organise_message = "Everything is already in a folder.";
     });
@@ -129,7 +126,7 @@
                  unmade: { waiting: waiting().length, unavailable: 0, skipped: 0 } };
       }
       return { total: state.here.size, unsorted: within(posts(), "unsorted", state.groups).length,
-               groups: counted(state.groups, posts()), undo: state.undo?.label ?? null };
+               groups: counted(folders.list(), posts()), undo: state.undo.at(-1)?.label ?? null, new: [] };
     }
     if (path.startsWith("/api/post/")) {
       const id = Number(last), made = state.books.has(id);
@@ -143,29 +140,48 @@
       return { ...data.runbook[id], results: (state.results[id] ?? []).filter((r) => r.label === "Fuller runbook") };
     }
     if (path === "/api/ai") {
-      return structuredClone({ status: state.status, making: state.making, proposals: state.proposals, presets: data.ai.presets,
+      return structuredClone({ status: state.status, making: state.making, proposals: state.proposals, plans: folders.plans(), presets: data.ai.presets,
         updating: data.ai.updating, updated: { any: null, full: null }, update_unavailable: "demo",
         settings_file: "~/.config/jq-tools/reel-runbooks/app.yaml" });
     }
     if (path === "/api/import") return upload();
     if (path === "/api/organise") return organise() ?? {};
-    if (path === "/api/stop") { state.status.organising = null; state.status.prompts = []; return {}; }
+    if (path === "/api/tidy" && query.get("section") === "runbooks") {
+      const shown = bookGroups();
+      return { folders: shown.length, posts: books().length, at_most: 2 + Math.ceil(books().length / 40), enough: shown.length > 1 };
+    }
+    if (path === "/api/tidy" && body === undefined) return query.get("part") === "size" ? folders.size(Number(query.get("within")) || null) : folders.view();
+    if (path === "/api/tidy") {
+      if (body.section === "runbooks") throw new Error("The demo has a prepared plan for the folders of posts. The app tidies those of runbooks too.");
+      return folders.tidy(body);
+    }
+    if (path === "/api/stop") { state.status.organising = null; state.status.prompts = []; folders.stop(); return {}; }
     if (path === "/api/prompt") return prompt(body) ?? {};
     if (path === "/api/make/plan") return { plan: { reels: body.posts, made: 0, skipped: 0, unavailable: 0, others: [] }, missing: [] };
     if (path === "/api/make") return make(body.posts) ?? {};
     if (path === "/api/make/stop") { state.making.queue = []; return {}; }
+    if (path === "/api/proposals" && body.action === "restore") {
+      state.proposals = body.suggestions.map(({ post, from, into }) => {
+        const { creator, caption } = all.get(post);
+        return { id: state.nextId++, post, from, into, creator, caption, change: `Unsorted → ${into}` };
+      });
+      return {};
+    }
     if (path === "/api/proposals") {
       const chosen = state.proposals.filter((p) => body.ids.includes(p.id));
       if (body.action === "apply") {
-        remember("Apply AI suggestions");
-        for (const p of chosen) state.here.set(p.post, [p.into]);
+        remember(`Applied ${chosen.length} AI ${chosen.length === 1 ? "suggestion" : "suggestions"}`);
+        for (const p of chosen) state.here.set(p.post, folders.list().filter((g) => g.path === p.into).map((g) => g.id));
       }
       state.proposals = state.proposals.filter((p) => !body.ids.includes(p.id));
       state.reviewed = true;
       return { changed: chosen.length };
     }
     if (path === "/api/place") {
-      remember("Move posts");
+      // The folders of runbooks are only shown.
+      if (![...(body.add ?? []), ...(body.remove ?? [])].every((id) => state.groups.some((g) => g.id === id))) return null;
+      const verb = !body.add?.length ? "Removed" : body.only ? "Moved" : "Added";
+      remember(`${verb} ${body.posts.length} post${body.posts.length === 1 ? "" : "s"}`);
       for (const id of body.posts) {
         const mine = body.only ? [] : (state.here.get(id) ?? []).filter((g) => !(body.remove ?? []).includes(g));
         state.here.set(id, [...new Set([...mine, ...(body.add ?? [])])]);
@@ -173,15 +189,11 @@
       return {};
     }
     if (path === "/api/undo") {
-      const { label, back } = state.undo ?? {};
+      const { label, back } = state.undo.pop() ?? {};
       back?.();
-      state.undo = null;
       return { undone: label ?? null };
     }
-    if (path === "/api/groups" && body.name && !body.id) {
-      remember("New folder");
-      return { id: folder(body.name, body.parent ?? null) };
-    }
+    if (path === "/api/groups") return folders.change(body);
     if (path.startsWith("/api/results/delete/")) {
       for (const id in state.results) state.results[id] = state.results[id].filter((r) => r.id !== Number(last));
       return {};
@@ -194,8 +206,13 @@
     if (!String(input).startsWith("/api/")) return real(input, options);
     const url = new URL(input, location.origin);
     const body = options?.body ? JSON.parse(options.body) : undefined;
-    const got = reply(url.pathname, url.searchParams, body);
-    if (got !== null) return answer(got);
-    return new Response(JSON.stringify({ error: "The demo does not do this. The app does." }), { status: 400 });
+    let error = "The demo does not do this. The app does.";
+    try {
+      const got = reply(url.pathname, url.searchParams, body);
+      if (got !== null) return answer(got);
+    } catch (refused) {
+      error = refused.message;
+    }
+    return new Response(JSON.stringify({ error }), { status: 400 });
   };
 }

@@ -3,11 +3,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reel Runbooks</title>
+<link rel="icon" href="favicon.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="tour.css">
 <a class="skip" href="#posts">Skip to the list</a>
 <header>
-  <h1><span class="logo" data-icon="bookmarks"></span>Reel Runbooks</h1>
+  <h1><img class="logo" src="favicon.png" alt="">Reel Runbooks</h1>
   <label class="search" data-icon="search">
     <input id="search" type="search" placeholder="Search posts..." aria-label="Search">
   </label>
@@ -34,6 +36,7 @@
     <button data-section="runbooks">Runbooks</button>
   </div>
   <div id="groups"></div>
+  <div id="undo"></div>
   <div id="unmade"></div>
   <div id="update"></div>
   <div id="making"></div>
@@ -43,13 +46,16 @@
 <aside hidden aria-label="Details" tabindex="-1"></aside>
 <div id="bar" role="group" aria-label="Selection" hidden></div>
 <p id="message" role="status"></p>
+<p id="heard" role="status"></p>
 <dialog></dialog>
 <script src="data.js"></script>
+<script src="folders.js"></script>
 <script src="mock.js"></script>
 <script src="icons.js"></script>
 <script src="runbooks.js"></script>
 <script src="making.js"></script>
 <script src="updating.js"></script>
 <script src="player.js"></script>
+<script src="tidy.js"></script>
 <script src="app.js"></script>
 <script src="tour.js"></script>
