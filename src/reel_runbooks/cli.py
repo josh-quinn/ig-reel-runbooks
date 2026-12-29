@@ -19,6 +19,7 @@ from .extract import Tools, extract_batch, extract_reel
 from .fetch import Clock, fetch_reels, import_export, ytdlp_download
 from .guard import Budget, ConnectorNotPinned, check_connector
 from .kb import note_path, scan_kb
+from .mcp import serve
 from .migrate import migrate
 from .notes import TEMPLATE
 from .prompt import develop_prompt
@@ -230,6 +231,12 @@ def cmd_migrate(args) -> int:
     print(f"differences: {len(report.differences)}")
     print(*(f"  {d}" for d in report.differences), sep="\n")
     return 0
+
+def cmd_mcp(args) -> int:
+    serve(load_config().db_path)
+    return 0
+
+
 def cmd_status(args) -> int:
     with Store(load_config().db_path) as store:
         print("\n".join(f"{status}: {n}" for status, n in store.status_counts().items()))
@@ -257,6 +264,7 @@ COMMANDS = {
     "develop-prompt": (cmd_develop_prompt, "print the prompt that turns a note into a fuller runbook", ["shortcode"]),
     "doctor": (cmd_doctor, "check that the required tools are installed", []),
     "migrate": (cmd_migrate, "one-time import of the old files (ledger, manifest, bundles, notes) into the database", []),
+    "mcp": (cmd_mcp, "let AI tools on this machine search and read the library; they start this command themselves", []),
     "status": (cmd_status, "count reels in each status, from the database", []),
 }
 

@@ -1,5 +1,7 @@
 pub mod ai;
 pub mod asking;
+pub mod changing;
+pub mod claude;
 pub mod config;
 pub mod db;
 pub mod import;

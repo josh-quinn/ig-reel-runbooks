@@ -2,6 +2,7 @@
 //! writes the text in between. It works on one reel at a time, so a stop or a limit keeps everything that is finished.
 
 use crate::ai::{self, Output, last_line};
+use crate::claude::{Claude, Usage};
 use crate::db::{Filter, Post};
 use crate::{Error, Result, config::Config, db::Db};
 use rusqlite::OptionalExtension;
@@ -53,6 +54,8 @@ pub struct Making {
     pub failed: BTreeMap<i64, String>,
     /// Why the run ended before its last reel.
     pub ended: Option<String>,
+    /// What the texts of this run used.
+    pub used: Option<Usage>,
 }
 
 #[derive(Serialize, PartialEq, Debug)]
@@ -345,17 +348,22 @@ impl Maker {
     }
 
     fn write(&self, code: &str, fetched: &str) -> Result<()> {
+        let claude = Claude::new(&self.config, &self.config.runbook_model);
+        let done = self.write_with(&claude, code, fetched);
+        if let Some(used) = claude.used() {
+            self.state().status.used.get_or_insert_default().add(used);
+        }
+        done
+    }
+
+    fn write_with(&self, claude: &Claude, code: &str, fetched: &str) -> Result<()> {
         let brief = Brief::read(code, fetched)?;
         let system = format!("{}\n{WRITER}", ai::RULES);
-        let models = (
-            self.config.ai_command.as_str(),
-            self.config.runbook_model.as_str(),
-        );
         let mut input = json!({"rules": brief.rules, "brief": brief.text});
         let mut corrected = false;
         loop {
             self.step("Writing");
-            let answer = ai::ask(models, &system, &input, None, || self.state().stop)?;
+            let answer = claude.ask(&system, &input, None, || self.state().stop)?;
             let answer = unfenced(answer.as_str().unwrap_or_default());
             if let Some(folder) = brief.body.parent() {
                 std::fs::create_dir_all(folder)?;
@@ -645,6 +653,16 @@ esac
                 && asked.contains("part one of")
                 && asked.contains("part two")
         );
+    }
+
+    #[test]
+    fn adds_up_what_the_texts_used() {
+        let t = setup("make-used");
+        let mut answer: serde_json::Value = serde_json::from_str(GOOD).unwrap();
+        answer["modelUsage"] = crate::claude::tests::spent(1000, 200);
+        std::fs::write(t.dir.join("answer"), answer.to_string()).unwrap();
+        let used = t.run(&[0, 1]).used.unwrap();
+        assert_eq!((used.input, used.output, used.requests), (2000, 400, 2));
     }
 
     #[test]

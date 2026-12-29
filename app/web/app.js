@@ -171,8 +171,11 @@ async function load() {
   try {
     const query = new URLSearchParams({ q: state.text, type: state.kind, group: state.group });
     const list = unmade() ? `/api/unmade?which=${state.group}&` : `/api/${state.section}?`;
-    const [posts, groups] = await Promise.all([api(`${list}${query}`), api(`/api/groups?section=${state.section}`)]);
+    // A conversation shows which posts are in their proposed folders, and an undo changes that too.
+    const talk = state.asking && state.talk?.id;
+    const [posts, groups, asked] = await Promise.all([api(`${list}${query}`), api(`/api/groups?section=${state.section}`), talk && api(`/api/asked/${talk}`)]);
     if (mine !== loading) return; // a newer search has started
+    if (asked && state.talk?.id === talk) state.talk = asked;
     state.all = posts;
     state.posts = showsRunbooks() ? filtered(posts) : posts;
     state.groups = groups.groups;
@@ -885,6 +888,15 @@ function promptSection(post, results) {
     ...results.map((r) => resultCard(post, r, r === shown, run)));
 }
 
+// What Claude used for an answer. Older answers and requests that ended early have no numbers.
+function usedText(used) {
+  if (!used) return "Model and tokens were not reported.";
+  const model = used.model.split(", ").map((name) => name.replace(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/, (_, family, major, minor) =>
+    `${family[0].toUpperCase()}${family.slice(1)} ${[major, minor].filter(Boolean).join(".")}`)).join(", ");
+  return `${model}, ${used.effort} effort. ${plural(used.input, "token")} in, ${used.output.toLocaleString()} out.`;
+}
+const usedLine = (used) => h("p", { className: "used", title: used ? `${plural(used.requests, "request")} to Claude. ${plural(used.cached, "token")} of the input came from its cache.` : "" }, usedText(used));
+
 function resultCard(post, result, isOpen, run) {
   const [title, ...lines] = result.text.split("\n");
   return h("details", { className: "result", open: isOpen },
@@ -893,6 +905,7 @@ function resultCard(post, result, isOpen, run) {
     result.label === "Custom" && h("p", { className: "comment" }, `You asked: ${result.prompt}`),
     h("div", { className: "answer" }, ...markdown(lines.join("\n"))),
     post.kind === "video" && !result.transcript && h("p", { className: "comment" }, "Made from the caption and comments. No video transcript was used."),
+    usedLine(result.used),
     h("footer", {},
       h("button", { onclick: () => copy(result.text) }, "Copy"),
       h("button", { onclick: () => run(result.label === "Custom" ? "" : result.label, result.prompt) }, "Run again"),

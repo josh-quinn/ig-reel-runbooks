@@ -2,6 +2,7 @@
 //! It is a target tree plus one home for every folder, so nothing depends on the order of its parts.
 
 use crate::Result;
+use crate::claude::Usage;
 use crate::db::{self, Db, Section};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const TOP_LEVEL: usize = 12;
 pub const LEVELS: usize = 3;
 pub const POSTS: usize = 4;
-const NAME: usize = 60;
+pub const NAME: usize = 60;
 const CATCH_ALL: [&str; 10] = [
     "misc",
     "miscellaneous",
@@ -636,6 +637,19 @@ impl Db {
         let sql = "UPDATE plans SET state = 'failed', reason = ? WHERE state = 'planning'";
         let reason = "The app was closed before the plan was ready.";
         self.conn.execute(sql, [reason])?;
+        Ok(())
+    }
+
+    pub fn plan_usage(&self, section: Section) -> Result<Option<Usage>> {
+        let sql = "SELECT used FROM plans WHERE section = ?";
+        let found = self.conn.query_row(sql, [section.name()], |r| r.get(0));
+        Ok(db::usage_from(found.optional()?.flatten()))
+    }
+
+    pub fn save_plan_usage(&self, section: Section, used: Option<Usage>) -> Result<()> {
+        let sql = "UPDATE plans SET used = ? WHERE section = ?";
+        let used = db::usage_text(used)?;
+        self.conn.execute(sql, params![used, section.name()])?;
         Ok(())
     }
 

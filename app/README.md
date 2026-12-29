@@ -36,8 +36,18 @@ version; "Develop with AI" runs it on your own Claude Code and saves the answer 
 **Asking.** "Ask AI" beside the search box answers a question about everything you saved, in your own words: find something again,
 collect ideas, plan with it. Each part of an answer shows the posts it comes from, and a click opens one beside the answer. What Claude adds
 by itself is marked "Not from your library". Follow-up questions continue the conversation. Conversations are kept until you delete
-them. A question is two requests to Claude: one for search words, one for the answer from the up to 45 posts that the app found with
-them. In tries with 1,800 posts this took 10 to 30 seconds. Asking changes nothing in your library.
+them. A question is two requests to Claude: one for search words, one for the answer from all posts that the app found with
+them. When those do not fit in one request, Claude first goes through all of them in parts, which takes a request for each part. In tries
+with 1,800 posts most questions took 5 to 35 seconds, and one that needed every post 50. Asking changes nothing in your library.
+
+You can also ask for changes to folders in words: "create a folder called Alps hikes with these", "merge the folders that are about the same
+thing", "sort Food by type of meal", "delete my empty folders", "put my unsorted posts where they fit". Claude can add, move and take out
+posts, and make, rename, move, merge and delete folders. The answer lists each change. Untick what you do not want, down to a single post,
+and press the button; only then does something change, and one Undo takes all of it back. No post is ever deleted. A top-level folder that has
+folders inside it gets no posts itself, so Claude picks or proposes one inside it.
+
+When you leave the whole thing to Claude, as in "tidy my folders", the answer offers a plan like the one of "Tidy folders". It takes more
+requests, says how many at most, and has its own review.
 
 **Making runbooks.** "Not made yet" lists the saved videos without a runbook. Select some, or press "Make runbooks" for the
 newest. The app runs reel-runbooks to download and transcribe each video, a small Claude model writes the text, and
@@ -67,6 +77,10 @@ captions, and for folders that it splits also the creator, hashtags and start of
 sends title, summary and topics instead of caption and hashtags. A folder suggestion sends creator, type, the start of the caption
 and your folder names. Nothing moves until you apply it, also for posts you placed yourself.
 
+**What AI used.** Every answer, plan, filing of posts and run of runbooks shows the model, the effort and the tokens in and out, as Claude Code
+reports them. Tokens in include those that Claude read from its cache; hover to see how many. The effort is the one from the settings, because
+Claude Code does not report it. A request that you stop, and answers from before this was added, have no numbers.
+
 **Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
 Redo, or Shift+Cmd+Z, brings an undone change back until you make a new one, also after a restart.
 Importing keeps that list: undoing an older change leaves the imported posts in place.
@@ -88,6 +102,7 @@ move, left and right close and open, `F2` rename.
 | `database` | the database of reel-runbooks | posts, folders and runbooks |
 | `port` | `8737` | |
 | `ai_command`, `ai_model` | `claude`, `sonnet` | |
+| `ai_effort` | `medium` | how hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` |
 | `runbook_model` | `haiku` | writes new runbooks |
 | `runbooks_command` | `reel-runbooks` | makes the runbooks and the prompt for a fuller one |
 | `transcribe_command` | none | takes a video path as its last argument, prints the words |

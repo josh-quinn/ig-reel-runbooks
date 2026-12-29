@@ -1,7 +1,7 @@
 // Questions to the whole library: the view with its conversations, answers and sources. Uses the helpers of app.js.
 "use strict";
 
-const EXAMPLES = ["Find hikes I saved", "Give me 5 ideas for a date", "What can I cook in 20 minutes?", "Plan a creative weekend at home"];
+const EXAMPLES = ["Find hikes I saved", "Give me 5 ideas for a date", "What can I cook in 20 minutes?", "Make a folder with my hikes", "Merge folders about the same thing"];
 
 const asking = () => state.ai.asking ?? { running: false };
 // Whether the question being worked on, or the last one, belongs to the conversation on screen.
@@ -109,7 +109,8 @@ async function forget(talk) {
 
 /* The view */
 
-const writing = (now) => (now.found.length ? "Reading the best matches and writing the answer..." : "Nothing found.");
+const writing = ({ matches, read }) => (!matches ? "Writing the answer..."
+  : read && read < matches ? `Read ${read.toLocaleString()} of ${plural(matches, "saved item")} that can fit...` : `Reading ${plural(matches, "saved item")} that can fit and writing the answer...`);
 
 function questionForm() {
   const busyNow = asking().running;
@@ -142,18 +143,149 @@ function markSource() {
 
 const cites = (sources) => h("div", { className: "cites", role: "group", ariaLabel: "From your library" }, ...sources.map(sourceCard));
 
-function turn({ question, parts, enough, asked_at }) {
+/* Changes to folders. Nothing happens until the owner presses the button. */
+
+// How many posts of a change are shown before the owner asks for all.
+const FIRST = 12;
+// What the owner unticked of each answer: posts by change and number, and whole changes. And the changes shown in full.
+const unpicked = new Set();
+const unfolded = new Set();
+
+const aboutPosts = (change) => Boolean(change.sources);
+const word = ({ section }) => (section === "runbooks" ? "runbook" : "post");
+const changeKey = (turnId, index) => `${turnId} ${index}`;
+const openPosts = (change) => change.sources.filter((s) => !change.placed.includes(s.id));
+const chosenPosts = (change, key) => openPosts(change).filter((s) => !unpicked.has(`${key} ${s.id}`));
+const isChosen = (change, key) => change.state === "open" && (aboutPosts(change) ? chosenPosts(change, key).length > 0 : !unpicked.has(key));
+
+const CHANGES = {
+  add_posts: { icon: "create_new_folder", name: ({ path }) => `Add to ${path}` },
+  move_posts: { icon: "drive_file_move", name: ({ path }) => `Move to ${path}` },
+  take_out_posts: { icon: "content_cut", name: ({ path }) => `Take out of ${path}` },
+  create_folder: { icon: "create_new_folder", name: ({ path }) => `Create ${path}` },
+  rename_folder: { icon: "edit", name: ({ path, to }) => `Rename ${path} to ${to}` },
+  move_folder: { icon: "drive_file_move", name: ({ path, to }) => (to ? `Move the folder ${path} into ${to}` : `Move the folder ${path} to the top level`) },
+  merge_folder: { icon: "call_merge", name: ({ path, to }) => `Merge ${path} into ${to}` },
+  delete_folder: { icon: "delete", name: ({ path }) => `Delete the folder ${path}` },
+};
+
+function changeNote(change) {
+  const what = word(change);
+  if (change.state === "gone") return "This folder is no longer there.";
+  if (change.state !== "open") return "";
+  // Those in no folder have none to stay in or to leave.
+  if (["add_posts", "move_posts"].includes(change.do) && change.section === "posts" && !change.sources.some((s) => s.groups.length)) return "";
+  if (change.do === "add_posts") return "They also stay in the folders they are in now.";
+  if (change.do === "move_posts") return change.from ? `They leave ${change.from} and the folders inside it, and stay in all others.` : "They leave all folders they are in now.";
+  if (change.do === "take_out_posts") return "They stay in their other folders. One without any becomes unsorted.";
+  if (change.do === "merge_folder") {
+    const along = [change.count && plural(change.count, what), change.inside && `${plural(change.inside, "folder")} inside it`].filter(Boolean);
+    return along.length ? `Takes along ${along.join(" and ")}.` : "It is empty.";
+  }
+  if (change.do === "delete_folder" && !change.count) return change.inside ? "The folders inside it move up." : "It is empty.";
+  if (change.do === "delete_folder") return change.loose ? `${plural(change.loose, what)} in no other folder ${change.loose === 1 ? "becomes" : "become"} unsorted. No ${what} is deleted.` : `No ${what} is deleted.`;
+  return "";
+}
+
+const isNew = (change) => change.state === "open" && (["add_posts", "move_posts"].includes(change.do) ? change.folder === null : change.to_new);
+
+function changeItem(turnId, change, index, alone) {
+  const key = changeKey(turnId, index);
+  const { icon: sign, name } = CHANGES[change.do];
+  const open = change.state === "open";
+  const flip = (item, on) => (on ? unpicked.delete(item) : unpicked.add(item));
+  const chosen = isChosen(change, key);
+  const all = () => {
+    for (const item of aboutPosts(change) ? openPosts(change).map((s) => `${key} ${s.id}`) : [key]) flip(item, !chosen);
+    drawAsk();
+  };
+  const note = changeNote(change);
+  const posts = change.sources ?? [];
+  const shown = unfolded.has(key) ? posts : posts.slice(0, FIRST);
+  return h("li", { className: `change-item${open && !chosen ? " off" : ""}` },
+    h("h3", {},
+      open && !alone ? h("input", { type: "checkbox", checked: chosen, ariaLabel: name(change), "data-key": `pick ${key}`, onchange: all }) : icon(open ? sign : change.state === "done" ? "check" : "block"),
+      h("span", {}, name(change)), isNew(change) && tag("New folder"), change.state === "done" && tag("Done"),
+      aboutPosts(change) && h("span", { className: "count" }, plural(posts.length, word(change)))),
+    note && h("p", { className: "little" }, note),
+    posts.length > 0 && h("div", { className: "cites" }, ...shown.map((source) => h("div", { className: "pick" },
+      change.placed.includes(source.id) ? icon("check", "in") : h("input", {
+        type: "checkbox", checked: !unpicked.has(`${key} ${source.id}`), ariaLabel: titleOf(source), "data-key": `pick ${key} ${source.id}`,
+        onchange: (e) => { flip(`${key} ${source.id}`, e.target.checked); drawAsk(); } }),
+      sourceCard(source)))),
+    h("div", { className: "change-foot" },
+      posts.length > FIRST && h("button", { className: "soft", "data-key": `all ${key}`, ariaExpanded: String(unfolded.has(key)),
+        onclick: () => { unfolded.has(key) ? unfolded.delete(key) : unfolded.add(key); drawAsk(); } }, unfolded.has(key) ? "Show fewer" : `Show all ${posts.length}`),
+      change.folder !== null && (aboutPosts(change) || change.state === "done") && h("button", { className: "soft", "data-key": `show ${key}`, onclick: () => showFolder(change.section, change.folder) }, "Open folder")));
+}
+
+function changesCard(turnId, changes) {
+  const chosen = changes.map((change, index) => ({ change, index, key: changeKey(turnId, index) })).filter(({ change, key }) => isChosen(change, key));
+  const open = changes.some((change) => change.state === "open");
+  const picks = chosen.map(({ change, index, key }) => ({ change: index, posts: aboutPosts(change) ? chosenPosts(change, key).map((s) => s.id) : [] }));
+  return h("section", { className: "change", ariaLabel: "Proposed changes" },
+    h("ol", {}, ...changes.map((change, index) => changeItem(turnId, change, index, changes.length === 1))),
+    open && h("div", { className: "change-foot last" },
+      h("button", { className: "primary", disabled: !chosen.length, "data-key": `apply ${turnId}`, onclick: () => change("/api/asked/apply", { question: turnId, picks }) }, applyName(chosen, picks)),
+      h("p", { className: "little" }, "One step, which Undo takes back.")));
+}
+
+function applyName(chosen, picks) {
+  if (chosen.length !== 1) return chosen.length ? `Apply ${chosen.length} changes` : "Apply";
+  const [{ change }] = chosen;
+  const posts = plural(picks[0].posts.length, word(change));
+  return {
+    add_posts: change.folder === null ? `Create folder and add ${posts}` : `Add ${posts}`,
+    move_posts: change.folder === null ? `Create folder and move ${posts}` : `Move ${posts}`,
+    take_out_posts: `Take out ${posts}`, create_folder: "Create folder", rename_folder: "Rename folder", move_folder: "Move folder", merge_folder: "Merge folders", delete_folder: "Delete folder",
+  }[change.do];
+}
+
+// A plan is made in the background and reviewed like one from "Tidy folders".
+function planCard(turnId, { section, within, path, note, size }) {
+  const now = state.ai.plans[section];
+  const running = Boolean(state.ai.status.tidying);
+  const ready = now?.state === "ready" && now.note === note && (now.within ?? null) === within;
+  const what = word({ section });
+  return h("section", { className: "change", ariaLabel: "Proposed plan" },
+    h("h3", {}, icon("auto_awesome"), h("span", {}, path ? `Organize ${path}` : `Tidy all folders of ${section}`)),
+    note && h("p", {}, note),
+    size ? h("p", { className: "little" }, `Claude looks at ${plural(size.folders, "folder")} with ${plural(size.posts, what)} and plans which folders there should be. At most ${plural(size.at_most, "request")}, on your own Claude account. Nothing moves until you have reviewed it.`,
+      !ready && !running && ["ready", "failed"].includes(now?.state) && " This replaces the plan that is waiting.")
+      : h("p", { className: "little" }, "There is nothing left to plan here."),
+    h("div", { className: "change-foot" },
+      ready ? h("button", { className: "primary", "data-key": `plan ${turnId}`, onclick: () => showPlan(section) }, "Review the plan")
+        : size && h("button", { className: "primary", disabled: running, "data-key": `plan ${turnId}`, onclick: () => api("/api/tidy", { section, action: "start", note, within }).then(loadAi, fail) }, running ? "Planning..." : "Make the plan")));
+}
+
+// Its own step in the history, so Back returns to the conversation.
+async function showPlan(section) {
+  Object.assign(state, { talk: null, question: "" });
+  await openSection(section, { open: null });
+  await openReview();
+}
+
+async function showFolder(section, folder) {
+  history.pushState({}, ""); // Back returns to the conversation.
+  Object.assign(state, { talk: null, question: "" });
+  await openSection(section, { ...Object.fromEntries(["text", "kind", "type", "tag", "date"].map((key) => [key, ""])), open: null, group: String(folder) });
+}
+
+function turn({ id, question, parts, changes = [], plan, filing, enough, asked_at, used }) {
   const plain = parts.map((p) => p.text).join("\n\n");
   return h("section", { className: "turn" },
     h("h2", { tabIndex: -1, title: day(asked_at) }, question),
-    !parts.length && h("p", { className: "little" }, "Nothing in your library fits this. Try other words, or ask about something broader."),
-    parts.length > 0 && !enough && h("p", { className: "little" }, "Your library holds little about this."),
+    !parts.length && !changes.length && !plan && h("p", { className: "little" }, "Nothing in your library fits this. Try other words, or ask about something broader."),
+    parts.length > 0 && !enough && !changes.length && h("p", { className: "little" }, "Your library holds little about this."),
     ...parts.map((part, i) => h("div", { className: "part" },
       // An opening remark that nothing was found needs no such mark.
-      !part.sources.length && (enough || i > 0) && h("p", { className: "label" }, "Not from your library"),
+      !part.sources.length && !filing && (enough || i > 0) && h("p", { className: "label" }, "Not from your library"),
       h("div", { className: "answer" }, ...markdown(part.text)),
       part.sources.length > 0 && cites(part.sources))),
-    parts.length > 0 && h("div", {}, h("button", { className: "soft", "data-key": `copy ${question}`, onclick: () => copy(plain) }, icon("content_copy"), "Copy answer")));
+    changes.length > 0 && changesCard(id, changes),
+    plan && planCard(id, plan),
+    parts.length > 0 && h("div", {}, h("button", { className: "soft", "data-key": `copy ${question}`, onclick: () => copy(plain) }, icon("content_copy"), "Copy answer")),
+    usedLine(used));
 }
 
 function runningTurn(now) {
@@ -184,10 +316,11 @@ function drawAsk() {
       talk && h("button", { className: "soft", onclick: () => openAsk() }, icon("add"), "New question"),
       talk && h("button", { className: "soft", onclick: () => forget(talk) }, "Delete")),
     !talk && !(mine && now.running) && h("div", { className: "reading-title" }, h("h2", {}, "Ask your library"),
-      h("p", {}, "Ask in your own words. Claude looks through your posts and runbooks and shows which ones the answer comes from.")),
+      h("p", {}, "Ask in your own words. Claude looks through your posts and runbooks and shows which ones the answer comes from. It can also suggest a folder for them, which you check first.")),
     ...(talk?.turns ?? []).map(turn),
     mine && now.running && runningTurn(now),
     mine && now.ended && h("p", { className: "error", role: "alert" }, `No answer: ${now.ended}`),
+    mine && now.ended && now.used && usedLine(now.used),
     !(mine && now.running) && questionForm(),
     !talk && !now.running && h("div", { className: "presets" }, ...EXAMPLES.map((text) => h("button", {
       className: "soft", onclick: () => { state.question = text; drawAsk(); $("#question").focus(); },

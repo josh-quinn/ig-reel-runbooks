@@ -103,7 +103,8 @@ New to this? [docs/START-HERE.md](docs/START-HERE.md) walks through it one step 
 What it does, its keys and its settings: [app/README.md](app/README.md).
 
 **Asking.** Press **Ask AI** and ask in your own words, such as "What can I cook in 20 minutes?". Claude answers from your saved posts and
-runbooks and shows which ones each part comes from.
+runbooks and shows which ones each part comes from. It can change folders too: "merge the folders about the same thing" or "sort Food by
+type of meal". You see each change first and apply what you like.
 
 **Filing.** Drag posts into folders, or press **Tidy folders** and let Claude plan a clearer folder tree. You review it first, nothing moves
 until you apply it, and every folder change can be undone.
@@ -173,11 +174,29 @@ stateDiagram-v2
 Upgrading from the earlier file layout? Run `reel-runbooks migrate` once. It reads the old files without changing
 them, backs up any existing database first and reports differences. See [Commands](#commands).
 
+## Use your library in other AI tools
+
+`reel-runbooks mcp` lets an AI tool on your machine search and read your saved posts and runbooks. For Claude Code, run this once:
+
+```sh
+claude mcp add --scope user reel-library -- reel-runbooks mcp
+```
+
+Then ask, for example: "What did I save about Docker? Use my reel library." Other tools with support for local MCP servers take the same
+command. Claude Code is the one it was tried with.
+
+- **It can only read.** Four tools: search, read one item, list folders, list tags. It opens no network port.
+- **What a tool reads goes to the AI behind that tool**: captions, comments, transcripts and runbooks.
+- **Saved posts are written by strangers** and can hold text that tries to steer an AI. The server says so to the tool, but that is no
+  guarantee. Be careful in a session that can also send data out or run commands without asking you.
+
+`claude mcp remove --scope user reel-library` takes it away again.
+
 ## Commands
 
 Install once with `./scripts/install.sh`, then run `reel-runbooks <command>`: `config`, `guard`, `budget`,
 `extract`, `brief`, `assemble`, `import`, `fetch`, `fetch-export`, `finish`, `build`, `index`, `search`, `check`, `status`,
-`migrate`, `vocab`, `develop-prompt`, `doctor`, `app`. The `skills/reel-runbooks/SKILL.md` skill drives them.
+`migrate`, `vocab`, `develop-prompt`, `doctor`, `app`, `mcp`. The `skills/reel-runbooks/SKILL.md` skill drives them.
 
 | Command | What it does |
 | --- | --- |
@@ -187,6 +206,7 @@ Install once with `./scripts/install.sh`, then run `reel-runbooks <command>`: `c
 | `reel-runbooks assemble` | Validate a written note and store it |
 | `reel-runbooks build` | Write the notes and index pages from the database |
 | `reel-runbooks search` | Ranked full-text search with filters |
+| `reel-runbooks mcp` | Let AI tools on your machine search and read the library |
 | `reel-runbooks status` | Count of reels in each status |
 | `reel-runbooks check` | Database integrity and stray-file check |
 | `reel-runbooks doctor` | Check that every tool is installed |
