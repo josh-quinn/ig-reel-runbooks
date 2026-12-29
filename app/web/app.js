@@ -736,7 +736,7 @@ function render() {
   draw($("#sort"), choose(names[sortNow()], "sort", Object.entries(names), sortBy, "expand_more"));
   $("#sort select").ariaLabel = `Sort. Now ${names[sortNow()]}`;
   $("#search").placeholder = `Search ${((unmade() ? state.totals.unmade?.[state.group] : state.totals.total) ?? 0).toLocaleString()} ${unmade() ? "video" : noun()}s...`;
-  $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps and creators" : "Search captions, creators and hashtags";
+  $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps, tags and creators" : "Search captions, creators and hashtags";
   const full = state.reading || state.review || state.asking;
   $("#kinds").hidden = runbooks() || state.review || state.asking;
   drawSuggestions();

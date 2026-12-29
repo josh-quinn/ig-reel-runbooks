@@ -28,7 +28,8 @@ Drag a post onto a folder to move it there. With several selected, all of them m
 An open folder shows the posts of every folder in it.
 
 **Runbooks.** The switch at the top of the sidebar shows the runbooks that reel-runbooks made. They have folders of their own,
-filed the first time by area and topic, and moving one leaves its post where it is. Search looks through the steps as well.
+filed the first time by area and topic, and moving one leaves its post where it is. Search looks through the steps, tags and
+topics as well, and a click on a tag shows every runbook that has it.
 "Open full view" or a double-click shows a runbook beside its post. "Copy prompt" copies the prompt that asks for a fuller
 version; "Develop with AI" runs it on your own Claude Code and saves the answer beside the original.
 

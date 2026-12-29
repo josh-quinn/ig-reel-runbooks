@@ -30,7 +30,7 @@
   const below = (id, list) => [id, ...list.filter((g) => g.parent === id).flatMap((g) => below(g.id, list))];
   const matches = (row, query) => {
     const words = (query.get("q") || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const text = [row.caption, row.creator, row.title, row.summary, row.hashtags].join(" ").toLowerCase();
+    const text = [row.caption, row.creator, row.title, row.summary, row.hashtags, ...(row.topics ?? []), ...(row.tags ?? [])].join(" ").toLowerCase();
     const kind = query.get("type");
     return words.every((word) => text.includes(word)) && (!kind || row.kind === kind);
   };
