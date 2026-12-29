@@ -301,7 +301,10 @@ impl Snapshot {
         }
         // Older steps can hold a merge, which has no post. Merging is part of a plan now.
         for row in self.used.into_iter().filter(|w| w.1.is_some()) {
-            tx.execute("INSERT OR IGNORE INTO proposals VALUES (?, ?, ?, ?)", row)?;
+            // Another suggestion can have its number by now.
+            let sql = "INSERT OR IGNORE INTO proposals
+                       SELECT iif(EXISTS (SELECT 1 FROM proposals WHERE id = ?1), NULL, ?1), ?2, ?3, ?4";
+            tx.execute(sql, row)?;
         }
         Ok(())
     }
@@ -1776,6 +1779,17 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         assert_eq!(ids(&db), first, "SQLite gives the number out again");
         db.redo().unwrap();
         assert_eq!(db.proposals().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn undo_offers_a_suggestion_again_when_its_number_is_taken() {
+        let mut db = folders("undo-number");
+        db.suggest(2, Some(2), "Music").unwrap();
+        let id = db.proposals().unwrap()[0].id;
+        db.apply(&[id]).unwrap();
+        db.suggest(3, None, "Code").unwrap();
+        db.undo().unwrap();
+        assert_eq!(db.proposals().unwrap().len(), 2);
     }
 
     #[test]

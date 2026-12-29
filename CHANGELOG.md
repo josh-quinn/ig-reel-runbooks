@@ -23,6 +23,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Security
 - The web server library `tiny_http` is updated to 0.12.2 (RUSTSEC-2026-0729 and RUSTSEC-2026-0730).
 ### Fixed
+- Undo offers an applied suggestion again also when its number in the database was given to a newer suggestion.
 - The number of posts of a selected folder stays visible, and the "..." button beside it can be seen.
 - An error from Claude stays in the sidebar with a way to continue, instead of disappearing.
 - A collection renamed on Instagram no longer comes back as a second folder when Instagram's own export is imported.
