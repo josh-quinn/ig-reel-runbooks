@@ -1,6 +1,9 @@
 # Changelog
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
+### Fixed
+- A large library no longer freezes the page for seconds when it opens or jumps to a post. Browsers that check form fields went through
+  the checkbox of every post.
 ### Added
 - Videos and carousels play in the place of their picture, and start at once. Nothing is stored. To do that, the app asks Instagram for a
   post when you open it; `media_ahead: no` in the settings waits until you press play.
