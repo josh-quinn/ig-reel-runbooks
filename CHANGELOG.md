@@ -5,6 +5,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A large library no longer freezes the page for seconds when it opens or jumps to a post. Browsers that check form fields went through
   the checkbox of every post.
 ### Added
+- An open post or runbook shows related items with the reason, such as words that both use or a small folder that holds both. It uses no AI.
+- Activity, behind the clock in the header, shows what happened in the app and what went wrong, and adds up the tokens that AI used. An open
+  post shows its own history. `activity_days` in the settings removes older entries.
 - Videos and carousels play in the place of their picture, and start at once. Nothing is stored. To do that, the app asks Instagram for
   the posts on screen before you press play; `media_ahead: no` in the settings waits for the press.
 - `reel-runbooks mcp` lets AI tools on your machine, such as Claude Code, search and read the library. It cannot change anything.

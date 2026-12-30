@@ -1,6 +1,7 @@
 //! Makes runbooks from saved videos. reel-runbooks downloads, transcribes, checks and stores; a small model without tools
 //! writes the text in between. It works on one reel at a time, so a stop or a limit keeps everything that is finished.
 
+use crate::activity::{Event, Kind};
 use crate::ai::{self, Output, last_line};
 use crate::claude::{Claude, Usage};
 use crate::db::{Filter, Post};
@@ -237,7 +238,9 @@ impl Maker {
         loop {
             let mut made = false;
             while let Some(id) = self.first() {
+                let before = self.state().status.used.clone();
                 let done = self.one(db, id, &mut last_download);
+                self.log(db, id, before, &done);
                 made |= done.is_ok();
                 self.done(id, done);
             }
@@ -258,6 +261,26 @@ impl Maker {
                 return;
             }
         }
+    }
+
+    /// `before` is what the run had used until this reel.
+    fn log(
+        &self,
+        db: &Db,
+        id: i64,
+        before: Option<Usage>,
+        done: &std::result::Result<(), Failure>,
+    ) {
+        let state = self.state();
+        let used = state.status.used.clone();
+        let used = used.and_then(|all| all.since(before.as_ref()));
+        let ended = match done {
+            Ok(()) => Ok(()),
+            Err(Failure::Reel(why)) => Err(why.to_string().into()),
+            Err(Failure::Run(why)) => Err((*why).into()),
+        };
+        let event = Event::new(Kind::Runbook, "New runbook").post(id).used(used);
+        db.log(event.ended(&ended, state.stop));
     }
 
     fn first(&self) -> Option<i64> {
@@ -462,6 +485,7 @@ fn failure(fetched: &Output, code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::Asked;
     use crate::db::Section;
     use crate::{import, runbooks, sample, test_dir};
     use serde_json::Value;
@@ -663,6 +687,13 @@ esac
         std::fs::write(t.dir.join("answer"), answer.to_string()).unwrap();
         let used = t.run(&[0, 1]).used.unwrap();
         assert_eq!((used.input, used.output, used.requests), (2000, 400, 2));
+        let made = t.db.activity(&Asked::default()).unwrap();
+        let each: Vec<_> = made.iter().filter_map(|e| e.used.as_ref()).collect();
+        assert_eq!(each.len(), 2);
+        assert!(
+            each.iter()
+                .all(|used| (used.input, used.requests) == (1000, 1))
+        );
     }
 
     #[test]

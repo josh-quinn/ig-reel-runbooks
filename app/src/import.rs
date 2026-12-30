@@ -1,5 +1,6 @@
 //! The only module that knows the export folder's layout.
 
+use crate::activity::{Event, Kind};
 use crate::{Result, db, db::Db};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -29,7 +30,10 @@ struct Entry {
 }
 
 pub fn run(db: &mut Db, dir: &Path) -> Result<Done> {
-    bring_in(db, dir, |_, _| Ok(()))
+    bring_in(db, dir, |tx, done| {
+        let event = Event::new(Kind::Import, "Import from a file");
+        event.detail(brought(done)).write(tx)
+    })
 }
 
 /// Imports what an update read from Instagram, and records the update and Instagram's counts with it.
@@ -48,8 +52,13 @@ pub fn update(db: &mut Db, dir: &Path, full: bool, started_at: i64) -> Result<Do
             "INSERT INTO updates (full, started_at, finished_at, new_posts, placed) VALUES (?, ?, unixepoch(), ?, ?)",
             params![full, started_at, done.new as i64, done.placed as i64],
         )?;
-        Ok(())
+        let event = Event::new(Kind::Import, "Update from Instagram");
+        event.detail(brought(done)).write(tx)
     })
+}
+
+fn brought(done: &Done) -> String {
+    format!("{} new, {} put in folders", done.new, done.placed)
 }
 
 fn bring_in(

@@ -39,6 +39,23 @@ impl Usage {
     }
 }
 
+impl Usage {
+    /// What came on top of an earlier count of the same work.
+    pub fn since(self, before: Option<&Usage>) -> Option<Usage> {
+        let Some(before) = before else {
+            return Some(self);
+        };
+        let more = Usage {
+            input: self.input.saturating_sub(before.input),
+            cached: self.cached.saturating_sub(before.cached),
+            output: self.output.saturating_sub(before.output),
+            requests: self.requests.saturating_sub(before.requests),
+            ..self
+        };
+        Some(more).filter(|more| more.requests > 0)
+    }
+}
+
 /// Claude Code for one piece of work. It adds up what its requests use.
 pub struct Claude {
     command: String,

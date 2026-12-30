@@ -121,6 +121,7 @@ def capture(work: Path) -> dict:
             "runbookGroups": get("/api/groups?section=runbooks"),
             "post": {p["id"]: get(f"/api/post/{p['id']}") for p in posts},
             "runbook": {r["id"]: get(f"/api/runbook/{r['id']}") for r in runbooks},
+            "related": {p["id"]: get(f"/api/related/{p['id']}") for p in posts},
             "ai": get("/api/ai"),
         }
     finally:

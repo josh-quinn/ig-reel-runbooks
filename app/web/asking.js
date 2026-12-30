@@ -21,7 +21,7 @@ async function openAsk(id = null, push = true, from = state.asking ? state.asked
   // Sources open in the panel of the Posts section.
   if (runbooks()) await openSection("posts");
   const fresh = !state.asking;
-  Object.assign(state, { asking: true, askedFrom: from, talk, reading: false, review: false, open: null, detail: null });
+  Object.assign(state, { asking: true, activity: null, askedFrom: from, talk, reading: false, review: false, open: null, detail: null });
   // A question without an answer can be sent again, and words in the search box can become one.
   const last = asking();
   if (!state.question && last.ended && isMine(last)) state.question = last.question;
@@ -128,20 +128,22 @@ function questionForm() {
     h("button", { className: "primary", disabled: busyNow, title: "Uses your own Claude account. Enter sends, Shift-Enter starts a new line." }, icon("arrow_upward"), "Ask"));
 }
 
-function sourceCard(source) {
+// `why` says what connects it to the item on screen.
+function sourceCard(source, why = "", go = async () => { await open(source.id); markSource(); }) {
   return h("button", {
     className: "source", "data-id": source.id, "data-key": `source ${source.id}`, title: titleOf(source),
-    onclick: async () => { await open(source.id); markSource(); },
+    onclick: go,
   }, picture(source), h("span", { className: "about" },
     h("span", { className: "name" }, titleOf(source)),
-    h("span", { className: "from" }, h("span", { className: "creator" }, by(source)), source.title && tag("Runbook"))));
+    h("span", { className: "from" }, h("span", { className: "creator" }, by(source)), source.title && tag("Runbook")),
+    why && h("span", { className: "why" }, why)));
 }
 
 function markSource() {
   for (const card of document.querySelectorAll(".source")) card.ariaCurrent = String(Number(card.dataset.id) === state.open);
 }
 
-const cites = (sources) => h("div", { className: "cites", role: "group", ariaLabel: "From your library" }, ...sources.map(sourceCard));
+const cites = (sources) => h("div", { className: "cites", role: "group", ariaLabel: "From your library" }, ...sources.map((source) => sourceCard(source)));
 
 /* Changes to folders. Nothing happens until the owner presses the button. */
 

@@ -12,7 +12,7 @@ const state = {
   detail: null, draft: "", shown: null,
   reading: false, from: "runbooks", beside: true, scroll: 0, tab: 0, version: null, expanded: new Set(),
   // Questions to the library: whether that view is open, its conversation, all conversations, and the text being typed.
-  asking: false, askedFrom: null, talk: null, talks: [], question: "",
+  activity: null, asking: false, askedFrom: null, talk: null, talks: [], question: "",
   ai: { asking: { running: false }, status: { prompts: [], organising: null, errors: {} }, making: { queue: [], step: "", made: [], failed: {}, ended: null }, updating: {}, proposals: [], plans: {}, presets: [] },
   // The review of a plan: its answer, the open rows, the row with the focus in each tree, and the one being renamed.
   review: false, plan: null, unfolded: new Set(), twig: {}, naming: null, seen: null,
@@ -102,7 +102,7 @@ function keepFocus(container, change) {
   const caret = [had.selectionStart, had.selectionEnd]; // no numbers unless it holds text
   change();
   if (active === null || had.isConnected) return;
-  const again = [...container.querySelectorAll("button, a, input, select, summary, textarea")].find((e) => name(e) === active);
+  const again = [...container.querySelectorAll("button, a, input, select, summary, textarea, h2[tabindex]")].find((e) => name(e) === active);
   (again ?? container).focus({ preventScroll: true });
   if (again && typeof caret[0] === "number") again.setSelectionRange(...caret);
 }
@@ -189,6 +189,7 @@ async function load() {
   state.selected = new Set([...state.selected].filter((id) => visible.has(id)));
   render();
   if (state.review) refreshReview();
+  if (state.activity) loadActivity();
   await loadPanel();
 }
 
@@ -205,7 +206,7 @@ function openSection(name, then = {}) {
     $("main").scrollTop = 0;
   }
   if (then.open) reset(then.open);
-  Object.assign(state, then, { reading: false, review: false, asking: false });
+  Object.assign(state, then, { reading: false, review: false, asking: false, activity: null });
   $("#search").value = state.text;
   return load();
 }
@@ -406,9 +407,10 @@ function chooseGroup(label, symbol, except, pick) {
 }
 
 function openGroup(key) {
-  if (state.group === key && !state.reading && !state.review && !state.asking) return;
+  if (state.group === key && !state.reading && !state.review && !state.asking && !state.activity) return;
   state.group = key;
   state.reading = state.review = state.asking = false;
+  state.activity = null;
   $("main").scrollTop = 0;
   load();
 }
@@ -510,7 +512,7 @@ function drawNav() {
   const now = JSON.stringify([state.section, state.groups, state.totals, state.renaming?.id]);
   if (now !== drawn) drawTree();
   drawn = now;
-  for (const b of document.querySelectorAll("nav button.open")) b.ariaCurrent = String(!state.asking && b.dataset.key === `group ${state.group}`);
+  for (const b of document.querySelectorAll("nav button.open")) b.ariaCurrent = String(!state.asking && !state.activity && b.dataset.key === `group ${state.group}`);
 }
 
 function drawTree() {
@@ -741,8 +743,9 @@ function render() {
   $("#sort select").ariaLabel = `Sort. Now ${names[sortNow()]}`;
   $("#search").placeholder = `Search ${((unmade() ? state.totals.unmade?.[state.group] : state.totals.total) ?? 0).toLocaleString()} ${unmade() ? "video" : noun()}s...`;
   $("#search").ariaLabel = showsRunbooks() ? "Search titles, steps, tags and creators" : "Search captions, creators and hashtags";
-  const full = state.reading || state.review || state.asking;
-  $("#kinds").hidden = runbooks() || state.review || state.asking;
+  const full = Boolean(state.reading || state.review || state.asking || state.activity);
+  $("#kinds").hidden = runbooks() || state.review || state.asking || Boolean(state.activity);
+  $("#activity").ariaPressed = String(Boolean(state.activity));
   drawSuggestions();
   $("#filters").hidden = !showsRunbooks() || full;
   $("#make").hidden = !runbooks() || full;
@@ -753,6 +756,7 @@ function render() {
   for (const b of document.querySelectorAll("[data-kind]")) b.ariaPressed = String(b.dataset.kind === state.kind);
   if (state.review) drawReview();
   else if (state.asking) drawAsk();
+  else if (state.activity) drawActivity();
   else if (!state.reading) drawList(); // the full view is drawn with its panel
   mark();
 }
@@ -781,9 +785,38 @@ async function loadPanel() {
   const other = state.detail?.post.id !== detail?.post.id;
   // A fuller version that has just been written is shown at once.
   if (isRunbook && !other && detail && detail.results.length > state.detail.results.length) Object.assign(state, { version: detail.results[0].id, tab: 0 });
-  state.detail = detail;
+  state.detail = detail && { ...detail, related: other ? [] : state.detail.related };
   drawPanel();
   if (other) $("aside").scrollTop = 0;
+  if (detail) loadRelated(state.detail);
+}
+
+// Comes after the panel, because finding related items takes longer than showing the post.
+async function loadRelated(detail) {
+  try {
+    const related = await api(`/api/related/${detail.post.id}`);
+    if (state.detail !== detail || JSON.stringify(related) === JSON.stringify(detail.related)) return;
+    detail.related = related;
+    if (!state.reading) drawPanel();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+const listed = new Intl.ListFormat("en-GB");
+const connection = ({ words, same_creator, folder }) => [`Both mention ${listed.format(words)}`, same_creator && "Same creator", folder && `Both in ${folder}`].filter(Boolean).join(". ");
+
+// In Runbooks a post without a runbook opens in Posts.
+async function openRelated({ id, title }) {
+  if (runbooks() && !title) return showPost(id);
+  await open(id);
+  $("aside h2")?.focus({ preventScroll: true });
+}
+
+function relatedSection(related) {
+  return related.length > 0 && h("section", {},
+    h("h3", { className: "label" }, "Related"),
+    h("div", { className: "related" }, ...related.map((found) => sourceCard(found, connection(found), () => openRelated(found)))));
 }
 
 function closePanel() {
@@ -801,14 +834,16 @@ function drawPanel() {
   aside.hidden = !state.detail;
   if (!state.detail) return aside.replaceChildren();
   if (state.detail.text) return state.reading ? drawReading() : drawRunbookPanel();
-  const { post, comments, results, runbook, reel_status } = state.detail;
+  const { post, comments, results, runbook, reel_status, activity, related } = state.detail;
   drawAround(aside, post,
     panelHead(post, closePanel),
     captionSection(post),
     runbookSection(post, runbook, reel_status),
     !runbooks() && foldersSection(post),
     promptSection(post, results),
-    commentsSection(comments));
+    relatedSection(related),
+    commentsSection(comments),
+    historySection(activity));
 }
 
 function openRunbook(id) {
@@ -829,7 +864,7 @@ function captionSection(post) {
   const title = firstSentence(post.caption);
   const rest = title && body.startsWith(title) ? body.slice(title.length).trim() : body;
   return h("section", {},
-    h("h2", {}, titleOf(post)),
+    h("h2", { tabIndex: -1, "data-key": "heading" }, titleOf(post)),
     rest && h("p", { className: "caption" }, rest),
     tags && h("p", { className: "tags" }, tags),
     h("p", { className: "saved" }, `Saved ${savedOn(post)}`));
@@ -1109,6 +1144,7 @@ history.replaceState(null, "");
 for (const element of document.querySelectorAll("[data-icon]")) element.prepend(icon(element.dataset.icon));
 $("#theme").addEventListener("click", appearance);
 $("#ask").addEventListener("click", () => openAsk());
+$("#activity").addEventListener("click", () => (state.activity ? closeActivity() : openActivity()));
 $("#organise").addEventListener("click", () => organise());
 $("#make").addEventListener("click", () => makeRunbooks());
 $("#groups").addEventListener("dblclick", (e) => {
@@ -1137,6 +1173,7 @@ $("#search").addEventListener("input", (e) => {
   if (!state.text.trim()) state.best = true;
   state.text = e.target.value;
   state.reading = state.review = state.asking = false;
+  state.activity = null;
   clearTimeout(load.timer);
   load.timer = setTimeout(load, 150);
 });
@@ -1160,7 +1197,9 @@ $(".skip").addEventListener("click", (e) => { e.preventDefault(); $("main").focu
 // Only the full view adds steps to the browser's history.
 addEventListener("popstate", (e) => {
   if (e.state?.ask) openAsk(e.state.ask.id, false, e.state.ask.from);
+  else if (e.state?.activity) openActivity(false, e.state.activity);
   else if (state.asking) closeAsk();
+  else if (state.activity) closeActivity();
   else if (state.reading) stopReading();
   else if (state.review) closeReview();
   else if (e.state?.review === state.section) openReview(false);
@@ -1170,7 +1209,7 @@ document.addEventListener("keydown", (e) => {
   // Esc closes the box or dialog in front, not what is behind it.
   if ($("dialog").open || $(".popover")) return;
   const typing = e.target.matches("input:not([type=checkbox]), textarea");
-  if (e.key === "Escape" && !typing) state.reading || state.review || (state.asking && !state.open) ? history.back() : state.open ? closePanel() : clearSelection();
+  if (e.key === "Escape" && !typing) state.reading || state.review || ((state.asking || state.activity) && !state.open) ? history.back() : state.open ? closePanel() : clearSelection();
   if (typing) return;
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); }
   // With Shift the key is a capital letter.

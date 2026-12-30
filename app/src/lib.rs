@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod ai;
 pub mod asking;
 pub mod changing;
@@ -8,6 +9,7 @@ pub mod import;
 pub mod making;
 pub mod planning;
 pub mod playing;
+pub mod related;
 pub mod runbooks;
 pub mod sample;
 pub mod server;

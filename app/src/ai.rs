@@ -1,5 +1,6 @@
 //! Runs Claude Code with no tools: on one post, on batches of posts to suggest folders, or to plan the folder tree.
 
+use crate::activity::{Event, Kind};
 use crate::asking::Asker;
 use crate::claude::{Claude, Usage};
 use crate::db::{Group, Post, Section};
@@ -216,12 +217,26 @@ impl Worker {
                 post,
                 label,
                 prompt,
-            } => self.answered(post, self.prompt(db, config, post, &label, &prompt)),
-            Job::Develop { post } => self.answered(post, self.develop(db, config, post)),
+            } => {
+                let claude = Claude::new(config, &config.ai_model);
+                let done = self.prompt(db, config, &claude, post, &label, &prompt);
+                self.answered(db, &claude, post, &label, done);
+            }
+            Job::Develop { post } => {
+                let claude = Claude::new(config, &config.ai_model);
+                let done = self.develop(db, &claude, post);
+                self.answered(db, &claude, post, FULLER, done);
+            }
             Job::Organise { posts, note } => {
                 let claude = Claude::new(config, &config.ai_model);
                 let done = self.organise(db, &claude, &posts, &note);
                 let mut state = self.state();
+                let title = format!("Folder suggestions for {}", count(posts.len(), "post"));
+                let found = done
+                    .as_ref()
+                    .map_or(String::new(), |n| count(*n, "suggestion"));
+                let event = Event::new(Kind::Filing, title).detail(found);
+                db.log(event.used(claude.used()).ended(&done, state.stop));
                 if state.stop {
                     return;
                 }
@@ -234,14 +249,22 @@ impl Worker {
                 };
             }
             Job::Tidy { section, run } => {
+                let mut used = None;
                 let done = begin(db, section, run).and_then(|stored| {
-                    let claude = Claude::new(config, &config.ai_model);
-                    let claude = claude.and_before(db.plan_usage(section)?);
+                    let before = db.plan_usage(section)?;
+                    let claude = Claude::new(config, &config.ai_model).and_before(before.clone());
                     let done = self.tidy(db, &claude, section, stored);
+                    used = claude.used().and_then(|all| all.since(before.as_ref()));
                     db.save_plan_usage(section, claude.used())?;
                     done
                 });
                 let stopped = self.state().stop;
+                let title = format!("Folder plan for your {}", section.name());
+                db.log(
+                    Event::new(Kind::Plan, title)
+                        .used(used)
+                        .ended(&done, stopped),
+                );
                 let kept = match done {
                     Ok(()) => db.plan_state(section, PlanState::Ready, None),
                     Err(_) if stopped => {
@@ -310,8 +333,10 @@ impl Worker {
         Ok(())
     }
 
-    fn answered(&self, post: i64, done: Result<()>) {
+    fn answered(&self, db: &Db, claude: &Claude, post: i64, label: &str, done: Result<()>) {
         let mut state = self.state();
+        let event = Event::new(Kind::Prompt, format!("Prompt: {label}")).post(post);
+        db.log(event.used(claude.used()).ended(&done, state.stop));
         if state.stop {
             return;
         }
@@ -332,7 +357,7 @@ impl Worker {
         run(command, String::new(), || false).map_err(|e| format!("{name}: {e}").into())
     }
 
-    fn develop(&self, db: &Db, config: &Config, id: i64) -> Result<()> {
+    fn develop(&self, db: &Db, claude: &Claude, id: i64) -> Result<()> {
         let text = db.runbook_text(id)?;
         let input = json!({
             "task": "Write the fuller runbook that `brief` asks for, by its rules. You cannot open files: the transcript                      file it names is given here as `transcript`.",
@@ -343,7 +368,7 @@ impl Worker {
         });
         self.answer(
             db,
-            config,
+            claude,
             id,
             (FULLER, ""),
             &input,
@@ -351,7 +376,15 @@ impl Worker {
         )
     }
 
-    fn prompt(&self, db: &Db, config: &Config, id: i64, label: &str, prompt: &str) -> Result<()> {
+    fn prompt(
+        &self,
+        db: &Db,
+        config: &Config,
+        claude: &Claude,
+        id: i64,
+        label: &str,
+        prompt: &str,
+    ) -> Result<()> {
         let post = db.post(id)?;
         let transcript = transcript(config, &post)?;
         let input = json!({
@@ -361,7 +394,7 @@ impl Worker {
         });
         self.answer(
             db,
-            config,
+            claude,
             id,
             (label, prompt),
             &input,
@@ -373,14 +406,13 @@ impl Worker {
     fn answer(
         &self,
         db: &Db,
-        config: &Config,
+        claude: &Claude,
         id: i64,
         (label, prompt): (&str, &str),
         input: &Value,
         transcript: bool,
     ) -> Result<()> {
-        let claude = Claude::new(config, &config.ai_model);
-        let answer = self.ask(&claude, &format!("{RULES}\n{ANSWER}"), input, None)?;
+        let answer = self.ask(claude, &format!("{RULES}\n{ANSWER}"), input, None)?;
         let answer = answer.as_str().unwrap_or_default().trim();
         if answer.is_empty() {
             return Err("Claude returned an empty answer. Try again.".into());
@@ -549,6 +581,10 @@ fn transcript(config: &Config, post: &Post) -> Result<Option<String>> {
     Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
 }
 
+fn count(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
 pub struct Output {
     pub code: Option<i32>,
     pub out: String,
@@ -630,6 +666,7 @@ pub fn last_line(text: &str) -> &str {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::activity::Asked;
     use crate::claude::tests::spent;
     use crate::db::Filter;
     use crate::{import, sample, test_dir};
@@ -723,6 +760,12 @@ pub(crate) mod tests {
             (&*used.model, &*used.effort),
             ("claude-sonnet-5-6", "medium")
         );
+        let entry = db.activity(&Asked::default()).unwrap().remove(0);
+        assert_eq!(
+            (&*entry.title, entry.used.unwrap().input),
+            ("Prompt: Recipe", 900)
+        );
+        assert_eq!(entry.post.unwrap()["id"], post);
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--effort\nmedium\n"));
     }

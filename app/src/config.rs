@@ -20,6 +20,8 @@ runbooks_command: reel-runbooks
 media_command: yt-dlp
 # yes gets the posts on screen ready, so they start at once. no asks Instagram only when you press play.
 media_ahead: yes
+# After how many days Activity forgets an entry. Empty keeps all of them.
+activity_days:
 # Optional. A command that takes a video path and prints its words, and the folder holding <shortcode>.mp4 files.
 transcribe_command:
 videos_dir:
@@ -41,6 +43,7 @@ pub struct Config {
     pub runbooks_command: String,
     pub media_command: String,
     pub media_ahead: bool,
+    pub activity_days: Option<u32>,
     pub transcribe_command: String,
     pub videos_dir: Option<PathBuf>,
     pub update_command: String,
@@ -91,6 +94,13 @@ impl Config {
             runbooks_command: value("runbooks_command"),
             media_command: value("media_command"),
             media_ahead: value("media_ahead") != "no",
+            activity_days: match value("activity_days") {
+                days if days.is_empty() => None,
+                days => Some(
+                    days.parse()
+                        .map_err(|_| "activity_days has to be a number of days.")?,
+                ),
+            },
             transcribe_command: value("transcribe_command"),
             videos_dir: if videos.is_empty() {
                 None
@@ -148,6 +158,7 @@ impl Config {
             runbooks_command: "/nonexistent/runbooks".into(),
             media_command: "/nonexistent/media".into(),
             media_ahead: false,
+            activity_days: None,
             transcribe_command: String::new(),
             videos_dir: None,
             update_command: String::new(),
@@ -183,6 +194,17 @@ mod tests {
             (config.media_command.as_str(), config.media_ahead),
             ("", false)
         );
+    }
+
+    #[test]
+    fn keeps_the_activity_unless_told_otherwise() {
+        let root = crate::test_dir("config-activity");
+        assert_eq!(Config::load(&root).unwrap().activity_days, None);
+        let file = root.join("reel-runbooks/app.yaml");
+        std::fs::write(&file, "activity_days: 90\n").unwrap();
+        assert_eq!(Config::load(&root).unwrap().activity_days, Some(90));
+        std::fs::write(&file, "activity_days: soon\n").unwrap();
+        assert!(Config::load(&root).is_err());
     }
 
     #[test]

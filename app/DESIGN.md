@@ -103,5 +103,8 @@ at the end of `web/app.css`, so a rule for plain never needs to know about it:
   black, with the browser's controls. A carousel has round 32px arrows at its sides and its count at the top, clear of those controls.
   When only Instagram's player can show a post, it takes the frame's place and 12px more on each side, because it needs 326px.
 * "Not made yet" is pinned under the folders behind a hairline, because a long folder tree would push it out of sight.
+* Activity is a full view of at most 860px: a table of tokens, filters, then one hairline row for each entry under its day. A failure has the
+  error colour and says so in words.
+* Related items use the source cards of Ask AI, one below the other in the panel, with the reason as a third line in the secondary colour.
 * The bar's labels do not wrap.
 * The list and the suggestion dialog come from the earlier indigo mockups, restyled to match this one.

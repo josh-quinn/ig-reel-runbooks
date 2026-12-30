@@ -1,3 +1,4 @@
+use crate::activity::Asked;
 use crate::ai::{Job, PRESETS, Run, Worker};
 use crate::changing::Pick;
 use crate::db::{Db, Filter, Section};
@@ -18,6 +19,7 @@ const UPDATING: &str = include_str!("../web/updating.js");
 const PLAYER: &str = include_str!("../web/player.js");
 const TIDY: &str = include_str!("../web/tidy.js");
 const ASKING: &str = include_str!("../web/asking.js");
+const ACTIVITY: &str = include_str!("../web/activity.js");
 const STYLE: &str = include_str!("../web/app.css");
 const ICONS: &str = include_str!("../web/icons.js");
 const FAVICON: &[u8] = include_bytes!("../web/favicon.png");
@@ -191,6 +193,9 @@ enum TidyAction {
 pub fn serve(config: Config) -> Result<()> {
     let port = config.port;
     let mut db = Db::open(&config.database, &config.data_dir)?;
+    if let Some(days) = config.activity_days {
+        db.forget_activity(days)?;
+    }
     let worker = Worker::start(config)?;
     let server = tiny_http::Server::http(("127.0.0.1", port))?;
     println!("Open http://127.0.0.1:{port}  (Ctrl-C stops)");
@@ -383,6 +388,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("GET", "/player.js") => Ok(reply(200, "text/javascript; charset=utf-8", PLAYER)),
         ("GET", "/tidy.js") => Ok(reply(200, "text/javascript; charset=utf-8", TIDY)),
         ("GET", "/asking.js") => Ok(reply(200, "text/javascript; charset=utf-8", ASKING)),
+        ("GET", "/activity.js") => Ok(reply(200, "text/javascript; charset=utf-8", ACTIVITY)),
         ("GET", "/app.css") => Ok(reply(200, "text/css; charset=utf-8", STYLE)),
         ("GET", "/icons.js") => Ok(reply(200, "text/javascript; charset=utf-8", ICONS)),
         ("GET", "/favicon.png") => Ok(reply(200, "image/png", FAVICON)),
@@ -436,8 +442,12 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
             results.retain(|r| r.label != FULLER);
             let post = db.post(id)?;
             let reel_status = db.reel_status(&post.shortcode)?;
+            let activity = db.activity(&Asked {
+                post: Some(id),
+                ..Asked::default()
+            })?;
             ok(
-                json!({"post": post, "comments": db.comments(id)?, "results": results, "reel_status": reel_status,
+                json!({"activity": activity, "post": post, "comments": db.comments(id)?, "results": results, "reel_status": reel_status,
                        "runbook": db.runbook(id)?.map(|r| r.title)}),
             )
         }
@@ -454,6 +464,24 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 json!({"runbook": db.runbook(id)?, "text": db.runbook_text(id)?, "post": db.post(id)?,
                        "comments": db.comments(id)?, "results": results}),
             )
+        }
+        // Apart from the post, which is shown at once.
+        ("GET", path) if path.starts_with("/api/related/") => {
+            let id = path.trim_start_matches("/api/related/").parse()?;
+            ok(json!(db.related(id)?))
+        }
+        ("GET", "/api/activity") => {
+            let entries = db.activity(&Asked {
+                only: &value("only"),
+                post: value("post").parse().ok(),
+                before: value("before").parse().ok(),
+            })?;
+            // The later parts of the list leave the totals as they are.
+            let totals = match value("before").as_str() {
+                "" => Some(db.activity_totals()?),
+                _ => None,
+            };
+            ok(json!({"entries": entries, "totals": totals}))
         }
         ("GET", "/api/asked") => ok(json!(db.conversations()?)),
         ("GET", path) if path.starts_with("/api/asked/") => {
@@ -690,6 +718,7 @@ fn decode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::{Event, Kind};
     use crate::{import, runbooks, sample, test_dir};
 
     fn request<'a>(
@@ -840,6 +869,36 @@ mod tests {
         let url = format!("/api/post/{id}");
         let comments = handle(&mut db, &worker, 8737, &request("GET", &url, None, ""));
         assert!(String::from_utf8(comments.body).unwrap().contains("sesame"));
+    }
+
+    #[test]
+    fn shows_what_happened_in_all_and_to_one_post() {
+        let dir = test_dir("server-activity");
+        sample::write(&dir.join("export")).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        import::run(&mut db, &dir.join("export")).unwrap();
+        let id = db.posts(&Filter::default()).unwrap().remove(0).id;
+        db.log(Event::new(Kind::Runbook, "New runbook").post(id));
+        let worker = worker(&dir);
+        let mut get = |url: &str| -> (u16, serde_json::Value) {
+            let got = handle(&mut db, &worker, 8737, &request("GET", url, None, ""));
+            (got.status, serde_json::from_slice(&got.body).unwrap())
+        };
+        let all = get("/api/activity?only=").1;
+        assert_eq!(all["entries"][0]["title"], "New runbook");
+        assert_eq!(all["entries"][0]["post"]["id"], id);
+        assert_eq!(all["entries"][1]["kind"], "import");
+        assert!(all["totals"].is_array());
+        let older = format!("/api/activity?before={}", all["entries"][0]["id"]);
+        let older = get(&older).1;
+        assert_eq!(
+            (&older["entries"][0]["kind"], older["totals"].is_null()),
+            (&json!("import"), true)
+        );
+        assert_eq!(get("/api/activity?only=other").0, 400);
+        assert_eq!(get(&format!("/api/related/{id}")), (200, json!([])));
+        let post = get(&format!("/api/post/{id}")).1;
+        assert_eq!(post["activity"].as_array().unwrap().len(), 1);
     }
 
     #[test]
