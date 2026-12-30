@@ -17,14 +17,16 @@ the page may load only from the app itself.
   quality but need a player in JavaScript.
 - **The app passes the bytes on.** The page keeps its strict rule to load only from the app, and the addresses never leave the app.
 - **Each lookup and file has its own thread.** The rest of the page keeps the single thread and its one database connection.
+- **The beginning is in memory before the press.** A lookup takes about 2 seconds and the first bytes up to one more, so only work done
+  before the press makes the start immediate. 512 KB hold a few seconds, in which the browser asks for the rest.
+- **The page names the posts, the server keeps the queue.** Each list replaces the one before, so nothing is got ready for posts that are gone.
 - **At most 2 MB for each request.** A browser has six connections for a page, and a paused video would hold one. With pieces the browser
   asks again when it needs more.
 - **A list that the browser scrolls.** Swiping, a trackpad and touch work without code for them.
-- **The first video is loaded behind the picture.** That is what makes the start immediate.
 
 ## Risks / Trade-offs
 
-- [Instagram limits lookups] -> one at a time, half an hour of rest after a refusal, a setting, and Instagram's player as the way out.
+- [Instagram limits lookups] -> three at a time, half an hour of rest after a refusal, a setting, and Instagram's player as the way out.
 - [An address ends early] -> it is looked up again, once.
 - [Instagram closes a slow connection] -> the app goes on from the same place.
 - [A lookup names a host that is not Instagram's] -> such an address is dropped.

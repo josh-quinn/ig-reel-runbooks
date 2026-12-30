@@ -82,6 +82,12 @@ enum GroupAction {
     },
 }
 
+/// Posts that the owner may play next, the most likely first.
+#[derive(Deserialize)]
+struct Ahead {
+    posts: Vec<i64>,
+}
+
 #[derive(Deserialize)]
 struct Place {
     posts: Vec<i64>,
@@ -266,7 +272,7 @@ fn write_reply(out: &mut dyn Write, response: &Response) {
 
 /// What the page asks of Instagram through the app: which pictures and videos a post has, or one of them.
 enum Media {
-    List { shortcode: String, url: String },
+    List(playing::Post),
     File(Wanted),
 }
 
@@ -274,14 +280,21 @@ impl Media {
     fn answer(self, player: &Player, out: &mut dyn Write) {
         match self {
             Media::File(wanted) => player.send(&wanted, out),
-            Media::List { shortcode, url } => {
-                let (status, body) = match player.slides(&shortcode, &url) {
+            Media::List(post) => {
+                let (status, body) = match player.slides(&post) {
                     Ok(slides) => (200, json!({"slides": slides})),
                     Err(error) => (400, json!({"error": error.to_string()})),
                 };
                 write_reply(out, &reply(status, "application/json", body.to_string()));
             }
         }
+    }
+}
+
+fn on_instagram(post: crate::db::Post) -> playing::Post {
+    playing::Post {
+        shortcode: post.shortcode,
+        url: post.url,
     }
 }
 
@@ -292,10 +305,7 @@ fn media(db: &Db, request: &Request, range: Option<&str>) -> Option<Media> {
     }
     if let Some(id) = request.url.strip_prefix("/api/media/") {
         let post = db.post(id.parse().ok()?).ok()?;
-        return Some(Media::List {
-            shortcode: post.shortcode,
-            url: post.url,
-        });
+        return Some(Media::List(on_instagram(post)));
     }
     let mut parts = request.url.strip_prefix("/media/")?.split('/');
     let post = db.post(parts.next()?.parse().ok()?).ok()?;
@@ -306,8 +316,7 @@ fn media(db: &Db, request: &Request, range: Option<&str>) -> Option<Media> {
         _ => return None,
     };
     Some(Media::File(Wanted {
-        shortcode: post.shortcode,
-        url: post.url,
+        post: on_instagram(post),
         slide,
         part,
         range: range.and_then(playing::range),
@@ -503,6 +512,15 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("POST", "/api/place") => {
             let place: Place = serde_json::from_str(request.body)?;
             db.place(&place.posts, &place.add, &place.remove, place.only)?;
+            ok(json!({}))
+        }
+        ("POST", "/api/ahead") => {
+            let Ahead { posts } = serde_json::from_str(request.body)?;
+            if worker.media_ahead() {
+                let found = posts.into_iter().filter_map(|id| db.post(id).ok());
+                let plays = found.filter(|post| post.kind != "photo").map(on_instagram);
+                worker.player.prepare(plays.collect());
+            }
             ok(json!({}))
         }
         ("POST", "/api/undo") => ok(json!({"undone": db.undo()?})),
@@ -725,14 +743,14 @@ mod tests {
         import::run(&mut db, &dir.join("export")).unwrap();
         let post = db.posts(&Filter::default()).unwrap().remove(0);
         let asked = |url: &str| media(&db, &request("GET", url, None, ""), Some("bytes=5-"));
-        let Some(Media::List { shortcode, url }) = asked(&format!("/api/media/{}", post.id)) else {
+        let Some(Media::List(listed)) = asked(&format!("/api/media/{}", post.id)) else {
             panic!("no list");
         };
-        assert_eq!((shortcode, url), (post.shortcode.clone(), post.url));
+        assert_eq!(listed, on_instagram(post.clone()));
         let Some(Media::File(file)) = asked(&format!("/media/{}/2/picture", post.id)) else {
             panic!("no file");
         };
-        assert_eq!((file.shortcode, file.slide), (post.shortcode, 2));
+        assert_eq!((file.post, file.slide), (on_instagram(post), 2));
         assert_eq!((file.part, file.range), (Part::Picture, Some((5, None))));
         for other in [
             "/api/media/99999",

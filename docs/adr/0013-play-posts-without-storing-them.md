@@ -17,18 +17,21 @@ The app will look up a post with `yt-dlp`, without a login or cookies as in [000
 pass its files on to the page with `curl` while they play. Nothing is written to disk: the addresses stay in memory, and the browser is told
 not to store the files. Only files at Instagram's own hosts are fetched, and only for posts in the library.
 
-The lookup starts when a post has been open for a moment, before the owner presses play. It is one post at a time. After Instagram refuses
-because of too many requests, the app asks nothing for half an hour. `media_ahead: no` waits for the press. A post that the app cannot get
-plays in Instagram's own player, as before.
+A lookup takes seconds, so it cannot wait for the press. The app gets the posts on screen and the next screenful ready while the owner looks
+at them: it looks them up, three at a time, and keeps the first 512 KB of each first file in memory, for 128 files at most. Scrolling on
+drops what was not begun. After Instagram refuses because of too many requests, the app asks nothing for half an hour. `media_ahead: no`
+waits for the press. A post that the app cannot get plays in Instagram's own player, as before.
 
 ## Consequences
 
-- A video starts at once when its post was open for a few seconds, and within about six seconds otherwise.
-- Instagram sees which posts are opened, not only which are played, unless `media_ahead` is `no`.
+- A video on screen starts within a tenth of a second. Right after opening the app or scrolling far, it can still take a few seconds.
+- Instagram sees which posts are on screen, not only which are played, unless `media_ahead` is `no`.
+- Browsing costs data: up to half a megabyte for each post that comes on screen.
 - Instagram's terms restrict automated access. This is for the owner's own viewing of public posts, like 0003, and each owner has to decide
   whether to use it. An empty `media_command` turns it off.
 - A change at Instagram can break the lookup until `yt-dlp` is updated. The app then falls back to Instagram's player.
-- Making runbooks uses the same access, so opening very many posts in a short time can get in its way.
+- Making runbooks uses the same access, so browsing very many posts in a short time can get in its way. How many lookups Instagram allows
+  is not known. More than a hundred in one evening were not refused.
 
 ## Alternatives considered
 

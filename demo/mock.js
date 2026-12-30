@@ -188,6 +188,7 @@
         updating: data.ai.updating, updated: { any: null, full: null }, update_unavailable: "demo",
         settings_file: "~/.config/jq-tools/reel-runbooks/app.yaml" });
     }
+    if (path === "/api/ahead") return {}; // made-up posts have no video to get ready
     if (path === "/api/ask") return ask(body);
     if (path === "/api/ask/stop") { state.asking.running = false; return {}; }
     if (path === "/api/asked") {

@@ -18,7 +18,7 @@ runbook_model: haiku
 runbooks_command: reel-runbooks
 # Finds the videos and carousels of public posts, which then play in the app without being stored. Empty uses Instagram's own player.
 media_command: yt-dlp
-# yes looks a post up when you open it, so it starts at once. no asks Instagram only when you press play.
+# yes gets the posts on screen ready, so they start at once. no asks Instagram only when you press play.
 media_ahead: yes
 # Optional. A command that takes a video path and prints its words, and the folder holding <shortcode>.mp4 files.
 transcribe_command:

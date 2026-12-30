@@ -6,9 +6,41 @@ const INSTAGRAM = "https://www.instagram.com";
 const onInstagram = (post) => post.url.startsWith(`${INSTAGRAM}/`);
 const PLAYS = { video: ["Play video", "play_arrow"], carousel: ["Swipe through", "view_carousel"] };
 
-const media = new Map(); // By post: the kinds of its pictures and videos in their order, or false when Instagram gives none.
-let looking = null; // the post that is being looked up before anyone pressed play
-let ready = null; // the video that waits behind the picture of the open post
+// Asks the app to get the posts on screen and the next screenful ready, so that a press starts at once. The open post and the one
+// under the pointer come first. It waits until the owner rests, so that scrolling past posts asks nothing of Instagram.
+function getReady(pointed) {
+  clearTimeout(getReady.timer);
+  getReady.timer = setTimeout(() => {
+    if (!state.ai?.media_ahead) return;
+    const main = page.getBoundingClientRect();
+    const seen = [...document.querySelectorAll("main article[data-id], main .source[data-id]")].filter((one) => {
+      const { top, bottom } = one.getBoundingClientRect();
+      return bottom > main.top && top < main.bottom + main.height;
+    }).map((one) => Number(one.dataset.id));
+    const posts = [...new Set([state.detail?.post.id, pointed, ...seen])].filter(Boolean);
+    if (String(posts) === getReady.last) return;
+    getReady.last = String(posts);
+    api("/api/ahead", { posts }).catch(() => {}); // pressing play tells what is wrong
+  }, pointed ? 80 : 300);
+}
+
+const page = document.querySelector("main"); // app.js, which has the short form, comes later
+page.addEventListener("scroll", () => getReady());
+page.addEventListener("pointerover", (e) => {
+  const one = e.target.closest("article[data-id], .source[data-id]");
+  if (one) getReady(Number(one.dataset.id));
+});
+
+// A video that is gone from the panel would go on loading, and hold one of the browser's few connections.
+new MutationObserver((changes) => {
+  for (const { removedNodes } of changes) for (const node of removedNodes) {
+    if (node.isConnected) continue;
+    for (const video of node.querySelectorAll?.("video") ?? []) {
+      video.removeAttribute("src");
+      video.load();
+    }
+  }
+}).observe(document.querySelector("aside"), { childList: true, subtree: true });
 
 // Picture of an open post. A press plays the post in the same place.
 function stage(post) {
@@ -16,28 +48,8 @@ function stage(post) {
   const [text, symbol] = PLAYS[post.kind] ?? [];
   if (!text || !onInstagram(post)) return frame;
   frame.append(h("button", { className: "play", onclick: () => play(post, frame) }, icon(symbol), text));
-  if (state.ai?.media_ahead) lookAhead(post);
+  getReady();
   return frame;
-}
-
-async function look(post) {
-  if (!media.has(post.id)) media.set(post.id, await api(`/api/media/${post.id}`).then((found) => found.slides, () => false));
-  return media.get(post.id);
-}
-
-// One post at a time, and only one that stays open for a moment, so that leafing through posts asks little of Instagram.
-function lookAhead(post) {
-  clearTimeout(lookAhead.timer);
-  lookAhead.timer = setTimeout(async () => {
-    const open = () => state.detail?.post.id === post.id;
-    if (looking || !open()) return;
-    looking = post.id;
-    const slides = await look(post);
-    looking = null;
-    if (open()) {
-      if (slides && slides[0].video && ready?.post !== post.id) ready = { post: post.id, video: film(post, 0, "auto") };
-    } else if (state.detail && !media.has(state.detail.post.id) && PLAYS[state.detail.post.kind] && onInstagram(state.detail.post)) lookAhead(state.detail.post);
-  }, 400);
 }
 
 const part = (post, slide, name) => `/media/${post.id}/${slide}/${name}`;
@@ -52,23 +64,17 @@ async function play(post, frame) {
   button.disabled = true;
   button.lastChild.data = "Loading";
   frame.dataset.playing = post.id;
-  const slides = await look(post);
+  const slides = await api(`/api/media/${post.id}`).then((found) => found.slides, () => null);
   if (!frame.isConnected) return;
   if (!slides) return playOnInstagram(post, frame);
-  const video = ready?.post === post.id ? ready.video : slides[0].video && film(post, 0, "auto");
-  ready = null;
-  const show = slides.map((slide, i) => slide.video ? (i ? film(post, i, "none") : video)
+  const show = slides.map((slide, i) => slide.video ? film(post, i, i ? "none" : "auto")
     : h("img", { src: part(post, i, "picture"), alt: `Picture ${i + 1} of ${slides.length} by ${by(post)}`, loading: "lazy", draggable: false }));
   frame.classList.add("playing");
   frame.replaceChildren(...(show.length > 1 ? strip(show) : show));
-  for (const one of show) {
-    const failed = () => frame.isConnected && playOnInstagram(post, frame);
-    if (one.error) return failed(); // it can have failed while it waited
-    one.addEventListener("error", failed);
-  }
+  for (const one of show) one.addEventListener("error", () => frame.isConnected && playOnInstagram(post, frame));
   (show.length > 1 ? frame.querySelector(".strip") : show[0]).focus({ preventScroll: true });
   // A browser that wants another press shows its own play button.
-  if (video) video.play().catch(() => {});
+  if (slides[0].video) show[0].play().catch(() => {});
 }
 
 // Pictures and videos side by side. The browser does the swiping.

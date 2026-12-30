@@ -7,10 +7,10 @@ use crate::ai::{Output, output};
 use crate::config::Config;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CURL: &str = "/usr/bin/curl";
@@ -19,6 +19,14 @@ const HOSTS: [&str; 2] = [".cdninstagram.com", ".fbcdn.net"];
 const LOOKUP: Duration = Duration::from_secs(30);
 /// How long Instagram is left alone after it refused.
 const REST: Duration = Duration::from_secs(30 * 60);
+/// How soon a post that Instagram did not give is asked for again.
+const AGAIN: u64 = 10 * 60;
+/// Posts that are got ready at the same time.
+const WORKERS: usize = 3;
+/// How much of a file is kept in memory to begin with, a few seconds of video, and for how many files.
+const START: u64 = 512 * 1024;
+const STARTS: usize = 128;
+const WITHHELD: &str = "Instagram does not give this post to the app.";
 /// An address is not used in its last minutes, so that a video does not end halfway.
 const SPARE: u64 = 15 * 60;
 /// A browser has six connections for the whole page. A paused video must not hold one, so it gets no more than it takes in at once.
@@ -47,16 +55,36 @@ pub enum Part {
 
 #[derive(Default)]
 struct State {
-    /// By shortcode, with the second at which the addresses are no longer used.
+    /// By shortcode, with the second at which this is no longer used. No slides: Instagram did not give the post.
     known: HashMap<String, (Vec<Slide>, u64)>,
+    /// Posts that are being looked up now.
+    busy: HashSet<String>,
+    /// Posts to get ready, the most wanted first.
+    queue: VecDeque<Post>,
+    workers: usize,
+    /// The beginnings of files by address, the oldest first.
+    starts: VecDeque<(String, Arc<Start>)>,
+    /// Addresses whose start is being fetched now.
+    filling: HashSet<String>,
     refused: Option<Instant>,
+}
+
+/// The first bytes of a file, so that it plays before Instagram has answered.
+struct Start {
+    kind: &'static str,
+    total: u64,
+    bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Post {
+    pub shortcode: String,
+    pub url: String,
 }
 
 #[derive(Clone)]
 pub struct Player {
-    state: Arc<Mutex<State>>,
-    /// Held while looking something up, so Instagram gets one request at a time.
-    turn: Arc<Mutex<()>>,
+    shared: Arc<(Mutex<State>, Condvar)>,
     lookup: String,
     fetch: String,
 }
@@ -64,36 +92,126 @@ pub struct Player {
 impl Player {
     pub(crate) fn new(config: &Config) -> Player {
         Player {
-            state: Arc::default(),
-            turn: Arc::default(),
+            shared: Arc::default(),
             lookup: config.media_command.clone(),
             fetch: CURL.into(),
         }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.shared.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn known(&self, shortcode: &str) -> Option<Vec<Slide>> {
+    /// Gets posts ready to play: where their files are, and the beginning of the first. This replaces the posts of the last call that
+    /// were not begun, because the owner has moved on.
+    pub fn prepare(&self, posts: Vec<Post>) {
         let mut state = self.state();
-        state.known.retain(|_, (_, until)| *until > now());
-        state.known.get(shortcode).map(|(slides, _)| slides.clone())
+        state.queue = posts.into();
+        for _ in 0..(WORKERS - state.workers).min(state.queue.len()) {
+            state.workers += 1;
+            let own = self.clone();
+            std::thread::spawn(move || {
+                while let Some(post) = own.next() {
+                    // Pressing play tells what is wrong.
+                    let _ = own.get_ready(&post);
+                }
+            });
+        }
+    }
+
+    fn next(&self) -> Option<Post> {
+        let mut state = self.state();
+        let post = state.queue.pop_front();
+        if post.is_none() {
+            state.workers -= 1;
+        }
+        post
+    }
+
+    fn get_ready(&self, post: &Post) -> Result<()> {
+        let slides = self.slides(post)?;
+        let first = slides.first().ok_or("no slides")?;
+        let (part, address) = match &first.film {
+            Some(film) => (Part::Film, film),
+            None => (Part::Picture, first.picture.as_ref().ok_or("no file")?),
+        };
+        if self.start_of(address).is_some() || !self.state().filling.insert(address.clone()) {
+            return Ok(());
+        }
+        let start = self.fetch_start(part, address);
+        let mut state = self.state();
+        state.filling.remove(address);
+        state.starts.push_back((address.clone(), Arc::new(start?)));
+        if state.starts.len() > STARTS {
+            state.starts.pop_front();
+        }
+        Ok(())
+    }
+
+    fn fetch_start(&self, part: Part, address: &str) -> Result<Start> {
+        let mut from = Fetch::start(&self.fetch, address, Some((0, Some(START - 1))))?;
+        let kind = from.kind_for(part).ok_or("not a file to show")?;
+        let mut bytes = Vec::new();
+        (&mut from.body).take(from.length).read_to_end(&mut bytes)?;
+        if bytes.is_empty() {
+            return Err("an empty file".into());
+        }
+        let total = from.total;
+        Ok(Start { kind, total, bytes })
+    }
+
+    fn start_of(&self, address: &str) -> Option<Arc<Start>> {
+        let state = self.state();
+        let found = state.starts.iter().find(|(a, _)| a == address);
+        found.map(|(_, start)| start.clone())
     }
 
     /// The pictures and videos of a post, in their order. Takes a few seconds the first time.
-    pub fn slides(&self, shortcode: &str, url: &str) -> Result<Vec<Slide>> {
-        if let Some(slides) = self.known(shortcode) {
-            return Ok(slides);
+    pub fn slides(&self, post: &Post) -> Result<Vec<Slide>> {
+        let mut state = self.state();
+        loop {
+            state.known.retain(|_, (_, until)| *until > now());
+            if let Some((slides, _)) = state.known.get(&post.shortcode) {
+                return if slides.is_empty() {
+                    Err(WITHHELD.into())
+                } else {
+                    Ok(slides.clone())
+                };
+            }
+            if state.refused.is_some_and(|at| at.elapsed() < REST) {
+                return Err("Instagram refused the last request.".into());
+            }
+            if state.busy.insert(post.shortcode.clone()) {
+                break;
+            }
+            state = self.shared.1.wait(state).unwrap_or_else(|e| e.into_inner());
         }
-        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
-        // Another request can have found it while this one waited.
-        if let Some(slides) = self.known(shortcode) {
-            return Ok(slides);
+        drop(state);
+        let found = self.look_up(&post.url);
+        let mut state = self.state();
+        state.busy.remove(&post.shortcode);
+        self.shared.1.notify_all();
+        let (slides, said) = found?;
+        if slides.is_empty() && is_refusal(&said) {
+            state.refused = Some(Instant::now());
+            state.queue.clear();
+            return Err(WITHHELD.into());
         }
-        if self.state().refused.is_some_and(|at| at.elapsed() < REST) {
-            return Err("Instagram refused the last request.".into());
+        let addresses = slides.iter().flat_map(|s| [&s.film, &s.picture]).flatten();
+        let until = match addresses.map(|a| expires(a)).min() {
+            Some(end) => end.saturating_sub(SPARE),
+            None => now() + AGAIN,
+        };
+        let known = (slides.clone(), until);
+        state.known.insert(post.shortcode.clone(), known);
+        if slides.is_empty() {
+            return Err(WITHHELD.into());
         }
+        Ok(slides)
+    }
+
+    /// What was found, and what the program said about it.
+    fn look_up(&self, url: &str) -> Result<(Vec<Slide>, String)> {
         if !url.starts_with("https://www.instagram.com/") {
             return Err("This post is not on Instagram.".into());
         }
@@ -110,38 +228,25 @@ impl Player {
             url,
         ]);
         let Output { out, err, .. } = output(command, String::new(), LOOKUP, || false)?;
-        let slides = read(&serde_json::from_str(&out).unwrap_or_default());
-        if slides.is_empty() {
-            if is_refusal(&err) {
-                self.state().refused = Some(Instant::now());
-            }
-            return Err("Instagram does not give this post to the app.".into());
-        }
-        let addresses = slides.iter().flat_map(|s| [&s.film, &s.picture]).flatten();
-        let until = addresses.map(|a| expires(a)).min().unwrap_or(0);
-        let found = (slides.clone(), until.saturating_sub(SPARE));
-        self.state().known.insert(shortcode.into(), found);
-        Ok(slides)
+        let found = serde_json::from_str(&out).unwrap_or_default();
+        Ok((read(&found), err))
     }
 
     /// Writes one file of a post as a whole HTTP reply, while it is being fetched.
     pub fn send(&self, wanted: &Wanted, out: &mut dyn Write) {
         for again in [true, false] {
-            let address = self
-                .slides(&wanted.shortcode, &wanted.url)
-                .ok()
-                .and_then(|slides| {
-                    let slide = slides.into_iter().nth(wanted.slide)?;
-                    match wanted.part {
-                        Part::Film => slide.film,
-                        Part::Picture => slide.picture,
-                    }
-                });
+            let address = self.slides(&wanted.post).ok().and_then(|slides| {
+                let slide = slides.into_iter().nth(wanted.slide)?;
+                match wanted.part {
+                    Part::Film => slide.film,
+                    Part::Picture => slide.picture,
+                }
+            });
             let Some(address) = address else { break };
             match self.pass_on(&address, wanted, out) {
                 // An address can end early. Then a new one is looked up, once.
                 Err(Failed::BeforeStart) if again => {
-                    self.state().known.remove(&wanted.shortcode);
+                    self.state().known.remove(&wanted.post.shortcode);
                 }
                 Err(Failed::BeforeStart) => break,
                 _ => return,
@@ -157,28 +262,39 @@ impl Player {
         wanted: &Wanted,
         out: &mut dyn Write,
     ) -> std::result::Result<(), Failed> {
-        let before = |_| Failed::BeforeStart;
-        let range = wanted.range.map(|(first, last)| {
-            (
+        let ready = self.start_of(address);
+        let (first, last) = match wanted.range {
+            Some((first, last)) => (
                 first,
-                Some(
-                    last.unwrap_or(u64::MAX)
-                        .min(first.saturating_add(PIECE - 1)),
-                ),
-            )
-        });
-        let mut from = Fetch::start(&self.fetch, address, range).map_err(before)?;
-        let kind = match wanted.part {
-            Part::Film => "video/mp4",
-            Part::Picture => from.picture_kind().ok_or(Failed::BeforeStart)?,
+                last.unwrap_or(u64::MAX)
+                    .min(first.saturating_add(PIECE - 1)),
+            ),
+            None => (0, u64::MAX),
         };
-        let Fetch {
-            status,
-            length,
-            first,
-            total,
-            ..
-        } = from;
+        let ready = ready.filter(|start| first < start.bytes.len() as u64);
+        let mut from = None;
+        let (status, kind, length, total) = if let Some(start) = &ready {
+            // A piece ends where the memory does. The browser asks for the next one while this plays.
+            let end = match wanted.range {
+                Some(_) => start.bytes.len() as u64,
+                None => start.total,
+            };
+            let status = if wanted.range.is_some() { 206 } else { 200 };
+            (
+                status,
+                start.kind,
+                end.min(last.saturating_add(1)) - first,
+                start.total,
+            )
+        } else {
+            let range = wanted.range.map(|_| (first, Some(last)));
+            let fetch =
+                Fetch::start(&self.fetch, address, range).map_err(|_| Failed::BeforeStart)?;
+            let kind = fetch.kind_for(wanted.part).ok_or(Failed::BeforeStart)?;
+            let head = (fetch.status, kind, fetch.length, fetch.total);
+            from = Some(fetch);
+            head
+        };
         let mut head = format!(
             "HTTP/1.1 {status} {}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\n\
              Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
@@ -196,9 +312,15 @@ impl Player {
         let gone = |_| Failed::Halfway;
         out.write_all(head.as_bytes()).map_err(gone)?;
         let (mut sent, mut buffer) = (0, vec![0; 64 * 1024]);
+        if let Some(start) = &ready {
+            let bytes = &start.bytes[first as usize..];
+            let bytes = &bytes[..bytes.len().min(length as usize)];
+            out.write_all(bytes).map_err(gone)?;
+            sent = bytes.len() as u64;
+        }
         let mut tries = 0;
         loop {
-            while sent < length {
+            while let (Some(from), true) = (&mut from, sent < length) {
                 let most = usize::try_from(length - sent)
                     .unwrap_or(usize::MAX)
                     .min(buffer.len());
@@ -212,7 +334,7 @@ impl Player {
             if sent == length {
                 return out.flush().map_err(gone);
             }
-            // The connection ended early. The rest has to come, because the browser would wait for it without an end.
+            // Only the start was in memory, or the connection ended early. The rest has to come, because the browser would wait for it without an end.
             let rest = (first + sent, Some(first + length - 1));
             loop {
                 if tries == TRIES {
@@ -224,7 +346,7 @@ impl Player {
                 tries += 1;
                 match Fetch::start(&self.fetch, address, Some(rest)) {
                     Ok(next) if next.status == 206 && next.first == rest.0 => {
-                        from = next;
+                        from = Some(next);
                         break;
                     }
                     _ => {}
@@ -241,8 +363,7 @@ enum Failed {
 
 /// One file of a post, as the page asks for it.
 pub struct Wanted {
-    pub shortcode: String,
-    pub url: String,
+    pub post: Post,
     pub slide: usize,
     pub part: Part,
     pub range: Option<(u64, Option<u64>)>,
@@ -343,14 +464,18 @@ impl Fetch {
             }
         }
         match (self.status, length) {
-            (200 | 206, Some(length)) => self.length = length,
+            (200, Some(length)) => (self.length, self.total) = (length, length),
+            (206, Some(length)) => self.length = length,
             _ => return Err(format!("Instagram answered {}.", self.status).into()),
         }
         Ok(())
     }
 
-    /// Only kinds that a browser shows as a plain picture.
-    fn picture_kind(&self) -> Option<&'static str> {
+    /// The kind to tell the browser. A picture has to be one that it shows as a plain picture.
+    fn kind_for(&self, part: Part) -> Option<&'static str> {
+        if part == Part::Film {
+            return Some("video/mp4");
+        }
         ["image/jpeg", "image/webp", "image/png", "image/heic"]
             .into_iter()
             .find(|kind| self.kind.starts_with(kind))
@@ -471,10 +596,16 @@ pub(crate) mod tests {
         (player, dir)
     }
 
+    fn post(shortcode: &str) -> Post {
+        Post {
+            shortcode: shortcode.into(),
+            url: format!("https://www.instagram.com/p/{shortcode}/"),
+        }
+    }
+
     fn wanted(range: Option<(u64, Option<u64>)>) -> Wanted {
         Wanted {
-            shortcode: "AAA".into(),
-            url: "https://www.instagram.com/p/AAA/".into(),
+            post: post("AAA"),
             slide: 0,
             part: Part::Film,
             range,
@@ -540,7 +671,7 @@ pub(crate) mod tests {
     #[test]
     fn looks_a_post_up_once_and_again_when_its_address_has_ended() {
         let (player, dir) = player("play-once", &json!({"formats": [film("1")]}), ALL);
-        let look = || player.slides("AAA", "https://www.instagram.com/p/AAA/");
+        let look = || player.slides(&post("AAA"));
         assert_eq!(look().unwrap(), look().unwrap());
         assert_eq!(count(&dir, "looked"), 1);
         let args = std::fs::read_to_string(dir.join("looked")).unwrap();
@@ -549,26 +680,33 @@ pub(crate) mod tests {
         let found = json!({"formats": [{"format_id": "1", "url": soon}]});
         std::fs::write(dir.join("found"), found.to_string()).unwrap();
         for _ in 0..2 {
-            player
-                .slides("BBB", "https://www.instagram.com/p/BBB/")
-                .unwrap();
+            player.slides(&post("BBB")).unwrap();
         }
         assert_eq!(count(&dir, "looked"), 3, "one that ends soon is not kept");
-        assert!(player.slides("CCC", "https://evil.example/").is_err());
+        assert!(
+            player
+                .slides(&Post {
+                    url: "https://evil.example/".into(),
+                    ..post("CCC")
+                })
+                .is_err()
+        );
         assert_eq!(count(&dir, "looked"), 3);
     }
 
     #[test]
     fn leaves_instagram_alone_after_a_refusal_but_not_after_a_private_post() {
         let (player, dir) = player("play-refused", &Value::Null, ALL);
-        let look = |code: &str| {
-            player
-                .slides(code, "https://www.instagram.com/p/AAA/")
-                .is_err()
-        };
+        let look = |code: &str| player.slides(&post(code)).is_err();
         std::fs::write(dir.join("said"), "This content isn't available to everyone").unwrap();
         assert!(look("A") && look("B"));
         assert_eq!(count(&dir, "looked"), 2);
+        assert!(look("A"));
+        assert_eq!(
+            count(&dir, "looked"),
+            2,
+            "it is not asked for again at once"
+        );
         std::fs::write(
             dir.join("said"),
             "ERROR: You have exceeded the rate-limit for accessing posts anonymously",
@@ -634,6 +772,64 @@ tail -c +$((FIRST + 1)) $DIR/letters | head -c 10"#;
         );
         assert!(sent(&never, &wanted(Some((0, None)))).ends_with("\r\n\r\nabcdefghij"));
         assert_eq!(count(&dir, "fetched"), 1 + TRIES as usize);
+    }
+
+    /// Waits until a player has nothing left to get ready.
+    fn settle(player: &Player) {
+        while player.state().workers > 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_post_that_was_got_ready_plays_from_memory() {
+        let found = json!({"formats": [film("1")]});
+        let (player, dir) = player("play-ready", &found, SHORT);
+        player.prepare(vec![post("AAA"), post("AAA")]);
+        settle(&player);
+        assert_eq!((count(&dir, "looked"), count(&dir, "fetched")), (1, 1));
+        let got = sent(&player, &wanted(Some((0, None))));
+        assert!(got.contains("Content-Range: bytes 0-9/26\r\n"), "{got}");
+        assert!(got.ends_with("\r\n\r\nabcdefghij"));
+        assert!(sent(&player, &wanted(Some((2, Some(4))))).ends_with("\r\n\r\ncde"));
+        assert_eq!(count(&dir, "fetched"), 1, "Instagram was not asked again");
+        let next = sent(&player, &wanted(Some((10, None))));
+        assert!(next.contains("Content-Range: bytes 10-25/26\r\n"), "{next}");
+        let whole = sent(&player, &wanted(None));
+        assert!(whole.starts_with("HTTP/1.1 200") && whole.contains("Content-Length: 26\r\n"));
+        assert!(
+            whole.ends_with("\r\n\r\nabcdefghijklmnopqrstuvwxyz"),
+            "{whole}"
+        );
+    }
+
+    #[test]
+    fn gets_ready_what_is_wanted_now_and_asks_once_for_each_post() {
+        let (player, dir) = player("play-queue", &json!({"formats": [film("1")]}), SHORT);
+        let slow = script(
+            &dir,
+            "lookup-slow",
+            "echo \"$@\" >> $DIR/looked; sleep 0.3; cat $DIR/found",
+        );
+        let player = Player {
+            lookup: slow,
+            ..player
+        };
+        player.prepare(["A", "B", "C", "D", "E"].map(post).into());
+        std::thread::sleep(Duration::from_millis(100));
+        player.prepare(vec![post("F")]);
+        assert!(
+            player.slides(&post("A")).is_ok(),
+            "waits for the lookup that runs"
+        );
+        settle(&player);
+        let looked = std::fs::read_to_string(dir.join("looked")).unwrap();
+        let mut codes: Vec<_> = looked
+            .lines()
+            .map(|l| l.rsplit('/').nth(1).unwrap())
+            .collect();
+        codes.sort_unstable();
+        assert_eq!(codes, ["A", "B", "C", "F"]);
     }
 
     #[test]

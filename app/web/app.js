@@ -763,6 +763,7 @@ function drawList() {
     : state.view === "grid" ? h("div", { className: "grid" }, ...posts.map(card))
     : runbooks() ? h("div", { className: "runbooks" }, ...posts.map(unmade() ? reelRow : runbookRow))
     : h("div", { className: "list", role: "table", ariaLabel: "Posts" }, head(), ...posts.map(row)));
+  getReady();
 }
 
 /* Detail panel */

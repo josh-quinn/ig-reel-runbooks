@@ -9,11 +9,11 @@ Plays the videos and carousels of saved posts inside the app, without an Instagr
 ### Requirement: Videos play in place
 The app SHALL play the video of an open post in the place of its picture after one press, with sound, position, volume and full screen.
 
-#### Scenario: Post that was open for a few seconds
-- **WHEN** the owner presses "Play video" on a post that has been looked up
-- **THEN** the video starts at once where the picture was
+#### Scenario: Post that was got ready
+- **WHEN** the owner presses "Play video" on a post that the app has got ready
+- **THEN** the video starts within a tenth of a second where the picture was
 
-#### Scenario: Press right after opening
+#### Scenario: Press before it is ready
 - **WHEN** the owner presses "Play video" before the post has been looked up
 - **THEN** the button says that it is loading, and the video starts when it is there
 
@@ -36,18 +36,27 @@ The app SHALL NOT write a video, a picture or an address of Instagram to disk fo
 - **WHEN** a video has been played
 - **THEN** the app's data folder holds no new file
 
-### Requirement: Little is asked of Instagram
-The app SHALL ask without a login or cookies, and only for posts in the library. Before a press it SHALL look up only a post that stays open,
-one at a time. After Instagram refuses because of too many requests, the app SHALL ask nothing for half an hour. The owner SHALL be able to
-choose that nothing is asked before a press.
+### Requirement: Posts on screen are got ready
+While the owner looks at posts, the app SHALL get those on screen and the next screenful ready to play, the open post and the one under the
+pointer first. It SHALL wait until scrolling stops, and SHALL drop posts it has not begun when others come on screen. The owner SHALL be able
+to turn this off.
 
-#### Scenario: Leafing through posts
-- **WHEN** the owner opens many posts one after the other
-- **THEN** the app looks up one at a time and skips those that are no longer open
+#### Scenario: Scrolling on
+- **WHEN** the owner scrolls to other posts before all are ready
+- **THEN** the app goes on with the posts that are on screen now
 
 #### Scenario: Turned off
 - **WHEN** `media_ahead` is `no`
 - **THEN** the app asks Instagram nothing until the owner presses play
+
+### Requirement: Little is asked of Instagram
+The app SHALL ask without a login or cookies, and only for posts in the library. It SHALL get at most three posts ready at the same time and
+SHALL NOT look a post up twice while its address is valid. After Instagram refuses because of too many requests, the app SHALL ask nothing for
+half an hour.
+
+#### Scenario: Refused
+- **WHEN** Instagram answers that there were too many requests
+- **THEN** the app asks nothing for half an hour, and posts play in Instagram's own player
 
 ### Requirement: Posts that cannot be had
 When a post cannot be looked up or its file does not play, the app SHALL show Instagram's own player.

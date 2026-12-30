@@ -40,7 +40,7 @@ hunting for the repo is the part that never happens. `reel-runbooks` does that w
 | **Local and cheap** | Download, speech to text and OCR run on your Mac. Writing a note uses a small Claude model, about 8k tokens per note. In the app, Claude runs only when you ask. |
 | **Searchable** | Ranked full-text search by word, area, topic, type, tag, creator and saved date, from the terminal or the app. |
 | **Resumable** | Every reel has one status in one database. Re-run any step, import any export, nothing is done twice. |
-| **Private** | No Instagram login, no cookies, no write actions. The database stays on your machine. The AI steps send a post's text to Claude through your own Claude Code, and opening a post asks Instagram for its video, without a login and without storing it. |
+| **Private** | No Instagram login, no cookies, no write actions. The database stays on your machine. The AI steps send a post's text to Claude through your own Claude Code, and the app asks Instagram for the videos of the posts on screen, without a login and without storing them. |
 | **Claude-ready** | Claude can search the notes and turn any runbook into a fuller one with `develop-prompt`. |
 
 Built and run against a real library of 255 saved reels.
