@@ -189,6 +189,9 @@
       return { ...data.post[id], activity: state.log.filter((e) => e.post?.id === id), post: { ...all.get(id), groups: state.here.get(id) ?? [] }, comments: [],
                results: state.results[id] ?? [], runbook: made ? data.post[id].runbook : null, reel_status: made ? "noted" : null };
     }
+    if (path.startsWith("/api/related/")) {
+      return (data.related?.[last] ?? []).filter(({ id }) => state.here.has(id)).map((found) => ({ ...found, title: state.books.has(found.id) ? found.title : null }));
+    }
     if (path.startsWith("/api/runbook/")) {
       const id = Number(path.split("/")[3]);
       if (last === "prompt") return { prompt: `Build a small working example from the runbook "${data.post[id].runbook}".` };

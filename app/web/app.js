@@ -102,7 +102,7 @@ function keepFocus(container, change) {
   const caret = [had.selectionStart, had.selectionEnd]; // no numbers unless it holds text
   change();
   if (active === null || had.isConnected) return;
-  const again = [...container.querySelectorAll("button, a, input, select, summary, textarea")].find((e) => name(e) === active);
+  const again = [...container.querySelectorAll("button, a, input, select, summary, textarea, h2[tabindex]")].find((e) => name(e) === active);
   (again ?? container).focus({ preventScroll: true });
   if (again && typeof caret[0] === "number") again.setSelectionRange(...caret);
 }
@@ -785,9 +785,38 @@ async function loadPanel() {
   const other = state.detail?.post.id !== detail?.post.id;
   // A fuller version that has just been written is shown at once.
   if (isRunbook && !other && detail && detail.results.length > state.detail.results.length) Object.assign(state, { version: detail.results[0].id, tab: 0 });
-  state.detail = detail;
+  state.detail = detail && { ...detail, related: other ? [] : state.detail.related };
   drawPanel();
   if (other) $("aside").scrollTop = 0;
+  if (detail) loadRelated(state.detail);
+}
+
+// Comes after the panel, because finding related items takes longer than showing the post.
+async function loadRelated(detail) {
+  try {
+    const related = await api(`/api/related/${detail.post.id}`);
+    if (state.detail !== detail || JSON.stringify(related) === JSON.stringify(detail.related)) return;
+    detail.related = related;
+    if (!state.reading) drawPanel();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+const listed = new Intl.ListFormat("en-GB");
+const connection = ({ words, same_creator, folder }) => [`Both mention ${listed.format(words)}`, same_creator && "Same creator", folder && `Both in ${folder}`].filter(Boolean).join(". ");
+
+// In Runbooks a post without a runbook opens in Posts.
+async function openRelated({ id, title }) {
+  if (runbooks() && !title) return showPost(id);
+  await open(id);
+  $("aside h2")?.focus({ preventScroll: true });
+}
+
+function relatedSection(related) {
+  return related.length > 0 && h("section", {},
+    h("h3", { className: "label" }, "Related"),
+    h("div", { className: "related" }, ...related.map((found) => sourceCard(found, connection(found), () => openRelated(found)))));
 }
 
 function closePanel() {
@@ -805,13 +834,14 @@ function drawPanel() {
   aside.hidden = !state.detail;
   if (!state.detail) return aside.replaceChildren();
   if (state.detail.text) return state.reading ? drawReading() : drawRunbookPanel();
-  const { post, comments, results, runbook, reel_status, activity } = state.detail;
+  const { post, comments, results, runbook, reel_status, activity, related } = state.detail;
   drawAround(aside, post,
     panelHead(post, closePanel),
     captionSection(post),
     runbookSection(post, runbook, reel_status),
     !runbooks() && foldersSection(post),
     promptSection(post, results),
+    relatedSection(related),
     commentsSection(comments),
     historySection(activity));
 }
@@ -834,7 +864,7 @@ function captionSection(post) {
   const title = firstSentence(post.caption);
   const rest = title && body.startsWith(title) ? body.slice(title.length).trim() : body;
   return h("section", {},
-    h("h2", {}, titleOf(post)),
+    h("h2", { tabIndex: -1, "data-key": "heading" }, titleOf(post)),
     rest && h("p", { className: "caption" }, rest),
     tags && h("p", { className: "tags" }, tags),
     h("p", { className: "saved" }, `Saved ${savedOn(post)}`));

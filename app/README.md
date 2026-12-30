@@ -89,6 +89,10 @@ what went wrong with the full message. A table adds up the tokens for today, 7 a
 at the bottom of its panel. Prompts, answers and captions are not copied into the list. It starts with the answers and updates you already had.
 Work that you start in the terminal is not listed. `activity_days` in the settings removes older entries when the app starts.
 
+**Related.** An open post or runbook shows up to five others that have something in common with it, each with the reason: rare words that both
+use, the same creator, a small folder that holds both. Two shared words are the least, so an item without real matches shows none. This runs
+on your machine without AI and without a request.
+
 **Undo.** Every folder change can be undone, the last 20 of them, with Undo in the sidebar or Cmd+Z. A whole tidy is one change.
 Redo, or Shift+Cmd+Z, brings an undone change back until you make a new one, also after a restart.
 Importing keeps that list: undoing an older change leaves the imported posts in place.

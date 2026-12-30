@@ -465,6 +465,11 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                        "comments": db.comments(id)?, "results": results}),
             )
         }
+        // Apart from the post, which is shown at once.
+        ("GET", path) if path.starts_with("/api/related/") => {
+            let id = path.trim_start_matches("/api/related/").parse()?;
+            ok(json!(db.related(id)?))
+        }
         ("GET", "/api/activity") => {
             let entries = db.activity(&Asked {
                 only: &value("only"),
@@ -891,6 +896,7 @@ mod tests {
             (&json!("import"), true)
         );
         assert_eq!(get("/api/activity?only=other").0, 400);
+        assert_eq!(get(&format!("/api/related/{id}")), (200, json!([])));
         let post = get(&format!("/api/post/{id}")).1;
         assert_eq!(post["activity"].as_array().unwrap().len(), 1);
     }

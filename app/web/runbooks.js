@@ -149,15 +149,16 @@ async function develop(id) {
 /* Side panel */
 
 function drawRunbookPanel() {
-  const { runbook, text, post } = state.detail;
+  const { runbook, text, post, related } = state.detail;
   draw($("aside"),
     panelHead(post, closePanel),
     h("div", { className: "panel-body brief" },
-      h("div", { className: "lead" }, picture(runbook), h("h2", {}, runbook.title)),
+      h("div", { className: "lead" }, picture(runbook), h("h2", { tabIndex: -1, "data-key": "heading" }, runbook.title)),
       h("p", { className: "caption" }, runbook.summary),
       h("div", { className: "marks" }, ...marks(runbook)),
       ...steps(text.steps),
-      foldersSection(runbook)),
+      foldersSection(runbook),
+      relatedSection(related)),
     h("div", { className: "panel-foot" },
       h("button", { className: "primary", onclick: () => read(runbook.id) }, "Open full view"),
       h("button", { className: "soft", onclick: () => copyPrompt(runbook.id) }, "Copy develop prompt")));
