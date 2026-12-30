@@ -1,4 +1,5 @@
 use crate::Result;
+use crate::activity::{ACTIVITY, EARLIER, Event, Kind};
 use crate::claude::Usage;
 use rusqlite::{
     Connection, MAIN_DB, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -9,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The version of this app's tables. `user_version` belongs to reel-runbooks, which owns the other tables in the file.
-const VERSION: i64 = 8;
+const VERSION: i64 = 9;
 
 const SCHEMA: &str = "
 CREATE TABLE app_schema (version INTEGER NOT NULL);
@@ -685,6 +686,7 @@ impl Db {
             "DELETE FROM undo WHERE id NOT IN (SELECT id FROM undo ORDER BY id DESC LIMIT ?)",
             [UNDO_STEPS],
         )?;
+        Event::new(Kind::Folders, label).write(&tx)?;
         tx.commit()?;
         Ok(done)
     }
@@ -745,6 +747,8 @@ impl Db {
         wanted.restore(&tx)?;
         left.keep(&tx, &label, !redo)?;
         tx.execute("DELETE FROM undo WHERE id = ?", [id])?;
+        let title = format!("{}: {label}", if redo { "Redo" } else { "Undo" });
+        Event::new(Kind::Folders, title).write(&tx)?;
         tx.commit()?;
         Ok(label)
     }
@@ -1160,6 +1164,10 @@ fn upgrade(conn: &mut Connection) -> Result<()> {
     if from < 8 {
         tx.execute_batch(USED)?;
     }
+    if from < 9 {
+        tx.execute_batch(ACTIVITY)?;
+        tx.execute_batch(EARLIER)?;
+    }
     tx.execute("UPDATE app_schema SET version = ?", [VERSION])?;
     tx.commit()?;
     Ok(())
@@ -1180,6 +1188,7 @@ fn create(conn: &mut Connection, old: Option<&Path>) -> Result<()> {
         tx.execute_batch(QUESTIONS)?;
         tx.execute_batch(REDO)?;
         tx.execute_batch(USED)?;
+        tx.execute_batch(ACTIVITY)?;
         tx.execute("INSERT INTO app_schema VALUES (?)", [VERSION])?;
         if old.is_some() {
             copy(&tx)?;
@@ -1834,7 +1843,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
                  INSERT INTO results (post_id, label, prompt, text, transcript) VALUES (1, 'Recipe', 'p', 'Soup', 0);
                  INSERT INTO questions (conversation, question, answer)
                    VALUES (1, 'Dinner?', '{\"parts\":[{\"text\":\"Soup\",\"sources\":[1]}],\"enough\":true}');
-                 UPDATE app_schema SET version = 7;",
+                 DROP TABLE activity; UPDATE app_schema SET version = 7;",
             )
             .unwrap();
         drop(db);
@@ -1845,6 +1854,15 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         let talk = db.conversation(1).unwrap();
         assert_eq!(talk["turns"][0]["parts"][0]["text"], "Soup");
         assert!(talk["turns"][0]["used"].is_null());
+        let earlier = db.activity(&Default::default()).unwrap();
+        let mut titles: Vec<_> = earlier.iter().map(|e| &*e.title).collect();
+        titles.sort_unstable();
+        assert_eq!(titles, ["Prompt: Recipe", "Question to Ask AI"]);
+        assert!(
+            earlier
+                .iter()
+                .any(|e| e.question.as_ref().is_some_and(|q| q["text"] == "Dinner?"))
+        );
     }
 
     #[test]
@@ -1854,7 +1872,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.rename_group(1, "Programming").unwrap();
         db.conn
             .execute_batch("ALTER TABLE results DROP COLUMN used; ALTER TABLE questions DROP COLUMN used; ALTER TABLE plans DROP COLUMN used;
-             ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 6;")
+             ALTER TABLE undo DROP COLUMN redo; DROP TABLE activity; UPDATE app_schema SET version = 6;")
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, file.parent().unwrap()).unwrap();
@@ -1900,7 +1918,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO folders (name, group_id) SELECT name, id FROM groups;
                  ALTER TABLE groups DROP COLUMN position; ALTER TABLE folders DROP COLUMN section; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
-                 ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 1;",
+                 ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; DROP TABLE activity; UPDATE app_schema SET version = 1;",
             )
             .unwrap();
         drop(db);
@@ -1933,7 +1951,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.rename_group(food, "Meals").unwrap();
         db.conn
             .execute_batch("ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; DROP TABLE updates; DROP TABLE collection_counts;
-                 ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 2;")
+                 ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; DROP TABLE activity; UPDATE app_schema SET version = 2;")
             .unwrap();
         drop(db);
         let mut db = Db::open(&file, &dir).unwrap();
@@ -1961,7 +1979,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
             .execute_batch(
                 "INSERT INTO posts VALUES (1, 'P1', '', 'video', '', '', '', 0, 1, 0, 0);
                  INSERT INTO proposals (post_id, from_group, into_group) VALUES (NULL, 1, 'Home'), (1, NULL, 'Meals');
-                 ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 3;",
+                 ALTER TABLE groups DROP COLUMN position; DROP TABLE questions; DROP TABLE plans; ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; DROP TABLE activity; UPDATE app_schema SET version = 3;",
             )
             .unwrap();
         drop(db);
@@ -1983,7 +2001,7 @@ CREATE TABLE IF NOT EXISTS undo (id INTEGER PRIMARY KEY, label TEXT NOT NULL, st
         db.conn
             .execute_batch(
                 "INSERT INTO plans (section, state, note) VALUES ('posts', 'ready', 'mine');
-                 DROP TABLE questions; ALTER TABLE plans DROP COLUMN used; ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; UPDATE app_schema SET version = 5;",
+                 DROP TABLE questions; ALTER TABLE plans DROP COLUMN used; ALTER TABLE results DROP COLUMN used; ALTER TABLE undo DROP COLUMN redo; DROP TABLE activity; UPDATE app_schema SET version = 5;",
             )
             .unwrap();
         drop(db);

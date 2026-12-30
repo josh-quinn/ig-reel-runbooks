@@ -1,6 +1,7 @@
 //! Brings new posts and placements from Instagram into the library. A program outside the app reads Instagram, because it has
 //! the login; it leaves an export folder that holds only what is new. Nothing is imported before that folder is complete.
 
+use crate::activity::{Event, Kind};
 use crate::config::{Config, path};
 use crate::import::{self, Done};
 use crate::{Result, ai, db::Db};
@@ -118,6 +119,9 @@ impl Updater {
         }
         let done = import::run(db, &folder);
         std::fs::remove_dir_all(&folder)?;
+        if done.is_err() {
+            db.log(Event::new(Kind::Import, "Import from a file").ended(&done, false));
+        }
         done
     }
 
@@ -142,6 +146,11 @@ impl Updater {
             let done = own.run(&mut db, full);
             let _ = std::fs::remove_dir_all(own.folder());
             let mut state = own.state();
+            // An update that ended well is recorded with what it brought.
+            if done.is_err() {
+                let event = Event::new(Kind::Import, "Update from Instagram");
+                db.log(event.ended(&done, state.stop));
+            }
             state.status.running = false;
             match done {
                 Ok(done) => state.status.added = Some((done.new, done.placed)),

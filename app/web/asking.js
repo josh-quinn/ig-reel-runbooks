@@ -21,7 +21,7 @@ async function openAsk(id = null, push = true, from = state.asking ? state.asked
   // Sources open in the panel of the Posts section.
   if (runbooks()) await openSection("posts");
   const fresh = !state.asking;
-  Object.assign(state, { asking: true, askedFrom: from, talk, reading: false, review: false, open: null, detail: null });
+  Object.assign(state, { asking: true, activity: null, askedFrom: from, talk, reading: false, review: false, open: null, detail: null });
   // A question without an answer can be sent again, and words in the search box can become one.
   const last = asking();
   if (!state.question && last.ended && isMine(last)) state.question = last.question;

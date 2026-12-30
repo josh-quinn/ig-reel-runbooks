@@ -3,6 +3,7 @@
 //! change folders, the answer proposes that (see `changing.rs`) or a plan (see `tidy.rs`), and nothing moves until the owner
 //! applies it.
 
+use crate::activity::{Event, Kind};
 use crate::ai::{self, RULES};
 use crate::changing::{self, Change, Pick, Wish};
 use crate::claude::{Claude, Usage};
@@ -228,6 +229,9 @@ impl Asker {
             let claude = Claude::new(&own.config, &own.config.ai_model);
             let done = own.answer(&mut db, &claude, &question, conversation);
             let mut state = own.state();
+            let event = Event::new(Kind::Question, "Question to Ask AI").used(claude.used());
+            let event = event.question(done.as_ref().ok().and_then(|id| db.last_question(*id)));
+            db.log(event.ended(&done, state.stop));
             state.status.running = false;
             match done {
                 Ok(id) => {

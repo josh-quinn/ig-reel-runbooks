@@ -653,3 +653,29 @@ dialog::backdrop { background: rgb(0 0 0 / 0.35); }
 }
 .dialog-body ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .dialog-body a { color: inherit; text-decoration: underline; }
+
+/* Activity */
+.activity { max-width: 860px; margin: 0 auto; }
+.activity .only { display: flex; flex-wrap: wrap; gap: 6px; margin: 20px 0 4px; }
+.activity section { margin-top: 24px; }
+.activity ul, .history ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.entry { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--surface-high); font: 400 13px/18px var(--sans); }
+.entry > svg { margin-top: 1px; color: var(--on-surface-variant); }
+.entry.failed > svg { color: var(--error); }
+.entry .what { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; overflow-wrap: anywhere; }
+.entry p { margin: 0; }
+.entry .name { font-weight: 500; }
+.entry time { flex: none; color: var(--on-surface-variant); font: 400 12px/18px var(--sans); font-variant-numeric: tabular-nums; }
+.about-post { display: block; max-width: 100%; height: auto; padding: 0; overflow: hidden; color: var(--on-surface-variant); font: 400 13px/18px var(--sans); text-overflow: ellipsis; }
+.about-post:hover { background: none; color: var(--on-surface); text-decoration: underline; }
+.totals { overflow-x: auto; }
+.totals table { width: 100%; border-collapse: collapse; font: 400 12px/16px var(--sans); font-variant-numeric: tabular-nums; }
+.totals :is(th, td) { padding: 8px 0 8px 16px; border-top: 1px solid var(--surface-high); text-align: right; white-space: nowrap; }
+.totals th:first-child { padding-left: 0; text-align: left; }
+.totals thead th { border-top: 0; color: var(--on-surface-variant); font-weight: 500; }
+.totals tbody th { font-weight: 500; }
+.totals tfoot :is(th, td) { font-weight: 600; }
+.history ul { padding: 0 16px 8px; }
+.history .entry > svg { width: 16px; height: 16px; transform: none; }
+.history .entry p { max-height: none; padding: 0; white-space: normal; font: 400 13px/18px var(--sans); }
+#activity[aria-pressed="true"] { color: var(--on-primary); }

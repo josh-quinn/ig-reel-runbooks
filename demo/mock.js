@@ -20,7 +20,7 @@
     results: {}, proposals: [], undo: [], redo: [], nextId: 100000,
     status: { prompts: [], organising: null, tidying: null, errors: {}, organise_message: null },
     making: { queue: [], step: "", made: [], failed: {}, ended: null },
-    asking: { running: false }, talks: [],
+    asking: { running: false }, talks: [], log: [],
   };
   window.demo = state;
 
@@ -51,7 +51,16 @@
     const [here, groups] = structuredClone([[...state.here], state.groups]);
     return { label, back: () => { state.here = new Map(here); state.groups = groups; } };
   };
+  // Only what the visitor does here is recorded.
+  const log = (kind, title, more = {}) => state.log.unshift({ id: state.nextId++, at: Math.floor(Date.now() / 1000), kind, title, detail: "", failed: false, used: null, post: null, question: null, ...more });
+  const KINDS_OF = { folders: ["folders"], imports: ["import"], ai: ["question", "prompt", "plan", "filing", "runbook"], runbooks: ["runbook"], problems: [] };
+  const happened = (query) => state.log.filter((e) => (!query.get("only") || KINDS_OF[query.get("only")].includes(e.kind)) && (!query.get("before") || e.id < Number(query.get("before"))));
+  const totals = () => Object.entries(Object.groupBy(state.log.filter((e) => e.used), (e) => e.kind)).map(([kind, list]) => {
+    const sum = Object.fromEntries(["requests", "input", "output"].map((key) => [key, list.reduce((all, e) => all + e.used[key], 0)]));
+    return { kind, spans: [sum, sum, sum, sum] };
+  });
   const remember = (label) => {
+    log("folders", label);
     state.undo.push(step(label));
     if (state.undo.length > 20) state.undo.shift();
     state.redo = [];
@@ -62,6 +71,7 @@
     if (!last) return null;
     to.push(step(last.label));
     last.back();
+    log("folders", `${from === state.undo ? "Undo" : "Redo"}: ${last.label}`);
     return last.label;
   };
   const later = (seconds, work) => setTimeout(work, seconds * 1000);
@@ -123,6 +133,7 @@
         (state.results[id] ||= []).unshift({ id: state.nextId++, label, prompt: text || label, transcript: false, used: used(1, 1900, 420),
           created_at: Math.floor(Date.now() / 1000), text: `${label}\n\n${summary}\n\nThis is a prepared demo answer. In the app, your own Claude account writes it.` });
         state.status.prompts = state.status.prompts.filter(([p, l]) => p !== id || l !== label);
+        log("prompt", `Prompt: ${label}`, { used: used(1, 1900, 420), post: { id, creator: post.creator, caption: post.caption } });
       });
     }
   }
@@ -153,6 +164,7 @@
         turn.changes = [{ do: "add_posts", section: "posts", path: called ?? "My collection", to: "", to_new: false, sources: found }];
       }
       talk.turns.push(turn);
+      log("question", "Question to Ask AI", { used: turn.used, question: { conversation: talk.id, text: question } });
       Object.assign(run, { running: false, answered: true, conversation: talk.id });
     }));
     return {};
@@ -174,7 +186,7 @@
     }
     if (path.startsWith("/api/post/")) {
       const id = Number(last), made = state.books.has(id);
-      return { ...data.post[id], post: { ...all.get(id), groups: state.here.get(id) ?? [] }, comments: [],
+      return { ...data.post[id], activity: state.log.filter((e) => e.post?.id === id), post: { ...all.get(id), groups: state.here.get(id) ?? [] }, comments: [],
                results: state.results[id] ?? [], runbook: made ? data.post[id].runbook : null, reel_status: made ? "noted" : null };
     }
     if (path.startsWith("/api/runbook/")) {
@@ -188,6 +200,7 @@
         updating: data.ai.updating, updated: { any: null, full: null }, update_unavailable: "demo",
         settings_file: "~/.config/jq-tools/reel-runbooks/app.yaml" });
     }
+    if (path === "/api/activity") return { entries: happened(query), totals: query.get("before") ? null : totals() };
     if (path === "/api/ahead") return {}; // made-up posts have no video to get ready
     if (path === "/api/ask") return ask(body);
     if (path === "/api/ask/stop") { state.asking.running = false; return {}; }
