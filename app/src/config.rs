@@ -16,6 +16,10 @@ ai_effort: medium
 runbook_model: haiku
 # reel-runbooks, which downloads, transcribes and keeps the runbooks.
 runbooks_command: reel-runbooks
+# Finds the videos and carousels of public posts, which then play in the app without being stored. Empty uses Instagram's own player.
+media_command: yt-dlp
+# yes gets the posts on screen ready, so they start at once. no asks Instagram only when you press play.
+media_ahead: yes
 # Optional. A command that takes a video path and prints its words, and the folder holding <shortcode>.mp4 files.
 transcribe_command:
 videos_dir:
@@ -35,6 +39,8 @@ pub struct Config {
     pub ai_effort: String,
     pub runbook_model: String,
     pub runbooks_command: String,
+    pub media_command: String,
+    pub media_ahead: bool,
     pub transcribe_command: String,
     pub videos_dir: Option<PathBuf>,
     pub update_command: String,
@@ -83,6 +89,8 @@ impl Config {
             ai_effort: effort,
             runbook_model: value("runbook_model"),
             runbooks_command: value("runbooks_command"),
+            media_command: value("media_command"),
+            media_ahead: value("media_ahead") != "no",
             transcribe_command: value("transcribe_command"),
             videos_dir: if videos.is_empty() {
                 None
@@ -138,6 +146,8 @@ impl Config {
             ai_effort: "medium".into(),
             runbook_model: String::new(),
             runbooks_command: "/nonexistent/runbooks".into(),
+            media_command: "/nonexistent/media".into(),
+            media_ahead: false,
             transcribe_command: String::new(),
             videos_dir: None,
             update_command: String::new(),
@@ -161,8 +171,18 @@ mod tests {
         assert_eq!(config.ai_command, "claude");
         assert_eq!(config.ai_effort, "medium");
         assert_eq!(config.videos_dir, None);
+        assert_eq!(
+            (config.media_command.as_str(), config.media_ahead),
+            ("yt-dlp", true)
+        );
         assert!(config.data_dir.ends_with("development/reel-runbooks-data"));
-        assert_eq!(std::fs::read_to_string(file).unwrap(), "port: 9000\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "port: 9000\n");
+        std::fs::write(&file, "media_command:\nmedia_ahead: no\n").unwrap();
+        let config = Config::load(&root).unwrap();
+        assert_eq!(
+            (config.media_command.as_str(), config.media_ahead),
+            ("", false)
+        );
     }
 
     #[test]

@@ -55,8 +55,11 @@ reel-runbooks checks it and deletes the video. On reels of up to a minute this t
 You can stop at any time; the next run carries on from the last finished step. Photos and carousels have nothing to
 transcribe, so use the Runbook prompt for them.
 
-**Playing.** "Play video" and "Swipe through" on the picture of an open post load Instagram's own player. Before that press
-the app loads nothing from Instagram.
+**Playing.** "Play video" and "Swipe through" play an open post in the place of its picture. Nothing is stored: the app passes the video
+on from Instagram while it plays, without a login ([ADR 13](../docs/adr/0013-play-posts-without-storing-them.md)). To start at once, it
+gets the posts on screen and the next screenful ready while you look at them, with the first half megabyte of each in memory. Set
+`media_ahead: no` to ask Instagram nothing before you press play. Private posts, and any the app
+cannot get, play in Instagram's own player. An empty `media_command` always uses that player.
 
 **Tidying.** "Tidy folders" asks Claude for a clearer folder tree: broader folders, merged duplicates, large folders split and no
 empty ones. A top-level folder that has folders inside it ends up with no posts of its own. The review shows the folders now and after. Untick what should stay as it is, and double-click a planned folder or press
@@ -105,6 +108,8 @@ move, left and right close and open, `F2` rename.
 | `ai_effort` | `medium` | how hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` |
 | `runbook_model` | `haiku` | writes new runbooks |
 | `runbooks_command` | `reel-runbooks` | makes the runbooks and the prompt for a fuller one |
+| `media_command` | `yt-dlp` | finds the videos and carousels that play in the app |
+| `media_ahead` | `yes` | gets the posts on screen ready to play; `no` waits until you press play |
 | `transcribe_command` | none | takes a video path as its last argument, prints the words |
 | `update_command` | none | the program behind Update |
 | `videos_dir` | none | folder with `<shortcode>.mp4` files; without both, prompts use the text only |

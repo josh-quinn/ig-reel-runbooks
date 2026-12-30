@@ -269,7 +269,7 @@ function mark() {
     const id = Number(article.dataset.id);
     article.classList.toggle("selected", state.selected.has(id));
     article.classList.toggle("open", state.open === id);
-    article.querySelector(".check").checked = state.selected.has(id);
+    article.querySelector(".check").ariaChecked = String(state.selected.has(id));
   }
   $("main").classList.toggle("picking", state.selected.size > 0);
   const all = $(".head .check");
@@ -303,8 +303,9 @@ function item(post, className, ...content) {
       e.dataTransfer.setData("text/plain", JSON.stringify(ids));
       e.dataTransfer.effectAllowed = "move"; // no plus sign at the pointer
     },
-  }, h("input", {
-    type: "checkbox", className: "check", ariaLabel: `Select ${titleOf(post)}`, "data-key": `check ${post.id}`,
+    // Not an input: browsers and password managers go through all form fields, which took seconds with one on each of 2,000 posts.
+  }, h("button", {
+    role: "checkbox", ariaChecked: "false", className: "check", ariaLabel: `Select ${titleOf(post)}`, "data-key": `check ${post.id}`,
     onclick: (e) => { e.stopPropagation(); select(post.id, e.shiftKey); },
   }), ...content);
 }
@@ -328,7 +329,7 @@ function row(post) {
     tag(shownGroup(post) || "Unsorted"),
     h("div", { className: "date" }, savedOn(post)));
   article.role = "row";
-  for (const cell of article.children) if (cell.tagName !== "INPUT") cell.role = "cell";
+  for (const cell of article.children) if (!cell.matches(".check")) cell.role = "cell";
   return article;
 }
 
@@ -762,6 +763,7 @@ function drawList() {
     : state.view === "grid" ? h("div", { className: "grid" }, ...posts.map(card))
     : runbooks() ? h("div", { className: "runbooks" }, ...posts.map(unmade() ? reelRow : runbookRow))
     : h("div", { className: "list", role: "table", ariaLabel: "Posts" }, head(), ...posts.map(row)));
+  getReady();
 }
 
 /* Detail panel */

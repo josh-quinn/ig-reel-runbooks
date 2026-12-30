@@ -194,11 +194,11 @@ img.picture { transition: transform 0.3s; }
 .card:hover img.picture { transform: scale(1.02); }
 .card.selected .frame { box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary); }
 .check {
-  appearance: none; flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin: 0; border-radius: 2px; cursor: pointer;
+  appearance: none; flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin: 0; padding: 0; border-radius: 2px; cursor: pointer;
   background: var(--background); box-shadow: inset 0 0 0 1px var(--outline);
 }
-.check:checked { background: var(--primary); box-shadow: none; }
-.check:checked::after {
+.check:is(:checked, [aria-checked="true"]) { background: var(--primary); box-shadow: none; }
+.check:is(:checked, [aria-checked="true"])::after {
   content: ""; width: 5px; height: 9px; margin-top: -2px; transform: rotate(45deg);
   border: solid var(--on-primary); border-width: 0 1.5px 1.5px 0;
 }
@@ -206,7 +206,7 @@ img.picture { transition: transform 0.3s; }
 .check { position: relative; }
 .check::before { content: ""; position: absolute; inset: -4px; }
 .card .check { position: absolute; top: 14px; left: 14px; z-index: 1; opacity: 0; }
-.card:hover .check, .card .check:checked, .card .check:focus-visible, .picking .card .check { opacity: 1; }
+.card:hover .check, .card .check[aria-checked="true"], .card .check:focus-visible, .picking .card .check { opacity: 1; }
 .badge, .card.open .frame::after {
   position: absolute; right: 10px; bottom: 10px; padding: 2px 8px; border-radius: 4px; background: rgb(9 9 11 / 0.85);
   color: #fff; font: 600 11px/14px var(--sans); letter-spacing: 0.44px; font-variant-numeric: tabular-nums;
@@ -298,6 +298,20 @@ aside { grid-area: aside; width: 360px; overflow-y: auto; background: var(--back
 .frame:has(.play) div.picture { font-size: 0; }
 .frame:has(.play) div.picture svg { display: none; }
 .play:focus-visible { outline-color: #fff; outline-offset: -4px; }
+/* The post plays where its picture was. */
+.playing { background: #09090b; }
+.playing > video, .strip > * { width: 100%; height: 100%; object-fit: contain; display: block; }
+.strip { display: flex; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.strip > * { flex: none; scroll-snap-align: start; scroll-snap-stop: always; }
+.strip:focus-visible, .playing > video:focus-visible { outline-offset: -2px; }
+.arrow {
+  position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: grid; place-items: center; width: 32px; height: 32px;
+  border-radius: 50%; background: rgb(9 9 11 / 0.7); color: #fff;
+}
+.arrow.previous { right: auto; left: 8px; transform: translateY(-50%) scaleX(-1); }
+.arrow:disabled { visibility: hidden; }
+/* Out of the way of the video's controls. */
+.playing > .badge { top: 10px; bottom: auto; }
 /* The player of Instagram needs 326px, a little more than the picture has. */
 .player { margin: 0 -12px; padding-top: 4px; }
 .player-bar { display: flex; align-items: center; justify-content: space-between; height: 28px; margin: 0 12px 8px; color: var(--on-surface-variant); font: 500 12px/16px var(--sans); }

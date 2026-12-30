@@ -2,6 +2,7 @@ use crate::ai::{Job, PRESETS, Run, Worker};
 use crate::changing::Pick;
 use crate::db::{Db, Filter, Section};
 use crate::making::Unmade;
+use crate::playing::{self, Part, Player, Wanted};
 use crate::runbooks::FULLER;
 use crate::tidy::Choices;
 use crate::{Result, config::Config};
@@ -79,6 +80,12 @@ enum GroupAction {
     Delete {
         id: i64,
     },
+}
+
+/// Posts that the owner may play next, the most likely first.
+#[derive(Deserialize)]
+struct Ahead {
+    posts: Vec<i64>,
 }
 
 #[derive(Deserialize)]
@@ -209,47 +216,111 @@ fn answer_all(server: &tiny_http::Server, db: &mut Db, worker: &Worker, port: u1
                 .map(|h| h.value.as_str().to_string())
         };
         let (host, origin) = (header("Host").unwrap_or_default(), header("Origin"));
+        let (site, range) = (header("Sec-Fetch-Site"), header("Range"));
         let mut body = String::new();
         let most = most_bytes(request.url());
         let limited = std::io::Read::take(request.as_reader(), most);
         if std::io::Read::read_to_string(&mut { limited }, &mut body).is_err() {
             continue;
         }
-        let response = handle(
-            db,
-            worker,
-            port,
-            &Request {
-                method: request.method().as_str(),
-                url: request.url(),
-                host: &host,
-                origin: origin.as_deref(),
-                body: &body,
-            },
-        );
-        // Pictures and fonts rarely change; the page itself must follow a new version of the app.
-        let cache = match response.kind {
-            "image/jpeg" | "font/ttf" => "private, max-age=86400",
-            _ => "no-cache",
+        let asked = Request {
+            method: request.method().as_str(),
+            url: request.url(),
+            host: &host,
+            origin: origin.as_deref(),
+            body: &body,
         };
-        // Written by hand because tiny_http cannot close a connection, and a few open ones block the next.
-        let head = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\n\
-             Content-Security-Policy: default-src 'self'; frame-src https://www.instagram.com; frame-ancestors 'none'\r\n\
-             X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-            response.status,
-            tiny_http::StatusCode(response.status).default_reason_phrase(),
-            response.kind,
-            response.body.len(),
-        );
+        // These wait for Instagram, which must not keep the page waiting. Another website could ask for them as a picture.
+        if allowed(&asked, port)
+            && site.is_none_or(|site| site == "same-origin")
+            && let Some(media) = media(db, &asked, range.as_deref())
+        {
+            let player = worker.player.clone();
+            let mut out = request.into_writer();
+            std::thread::spawn(move || media.answer(&player, &mut out));
+            continue;
+        }
+        let response = handle(db, worker, port, &asked);
         let mut out = request.into_writer();
-        // A browser that goes away mid-reply must not stop the server.
-        let _ = out
-            .write_all(head.as_bytes())
-            .and_then(|()| out.write_all(&response.body))
-            .and_then(|()| out.flush());
+        write_reply(&mut out, &response);
     }
     Ok(())
+}
+
+fn write_reply(out: &mut dyn Write, response: &Response) {
+    // Pictures and fonts rarely change; the page itself must follow a new version of the app.
+    let cache = match response.kind {
+        "image/jpeg" | "font/ttf" => "private, max-age=86400",
+        _ => "no-cache",
+    };
+    // Written by hand because tiny_http cannot close a connection, and a few open ones block the next.
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\n\
+         Content-Security-Policy: default-src 'self'; frame-src https://www.instagram.com; frame-ancestors 'none'\r\n\
+         X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        response.status,
+        tiny_http::StatusCode(response.status).default_reason_phrase(),
+        response.kind,
+        response.body.len(),
+    );
+    // A browser that goes away mid-reply must not stop the server.
+    let _ = out
+        .write_all(head.as_bytes())
+        .and_then(|()| out.write_all(&response.body))
+        .and_then(|()| out.flush());
+}
+
+/// What the page asks of Instagram through the app: which pictures and videos a post has, or one of them.
+enum Media {
+    List(playing::Post),
+    File(Wanted),
+}
+
+impl Media {
+    fn answer(self, player: &Player, out: &mut dyn Write) {
+        match self {
+            Media::File(wanted) => player.send(&wanted, out),
+            Media::List(post) => {
+                let (status, body) = match player.slides(&post) {
+                    Ok(slides) => (200, json!({"slides": slides})),
+                    Err(error) => (400, json!({"error": error.to_string()})),
+                };
+                write_reply(out, &reply(status, "application/json", body.to_string()));
+            }
+        }
+    }
+}
+
+fn on_instagram(post: crate::db::Post) -> playing::Post {
+    playing::Post {
+        shortcode: post.shortcode,
+        url: post.url,
+    }
+}
+
+/// `/api/media/<post>` is the list, `/media/<post>/<slide>/film` and `/picture` are the files.
+fn media(db: &Db, request: &Request, range: Option<&str>) -> Option<Media> {
+    if request.method != "GET" {
+        return None;
+    }
+    if let Some(id) = request.url.strip_prefix("/api/media/") {
+        let post = db.post(id.parse().ok()?).ok()?;
+        return Some(Media::List(on_instagram(post)));
+    }
+    let mut parts = request.url.strip_prefix("/media/")?.split('/');
+    let post = db.post(parts.next()?.parse().ok()?).ok()?;
+    let slide = parts.next()?.parse().ok()?;
+    let part = match parts.next()? {
+        "film" => Part::Film,
+        "picture" => Part::Picture,
+        _ => return None,
+    };
+    Some(Media::File(Wanted {
+        post: on_instagram(post),
+        slide,
+        part,
+        range: range.and_then(playing::range),
+    }))
 }
 
 /// Only this machine's own page may talk to the app.
@@ -403,7 +474,7 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
                 json!({"posts": plan(Section::Posts)?, "runbooks": plan(Section::Runbooks)?});
             ok(
                 json!({"status": worker.status(), "asking": worker.asker.status(), "making": worker.maker.status(),
-                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "proposals": db.proposals()?, "plans": plans,
+                       "updating": worker.updater.status(), "updated": db.last_updates()?, "update_unavailable": worker.updater.unavailable(), "settings_file": worker.updater.settings_file(), "media_ahead": worker.media_ahead(), "proposals": db.proposals()?, "plans": plans,
                        "presets": presets}),
             )
         }
@@ -441,6 +512,15 @@ fn route(db: &mut Db, worker: &Worker, request: &Request) -> Result<Response> {
         ("POST", "/api/place") => {
             let place: Place = serde_json::from_str(request.body)?;
             db.place(&place.posts, &place.add, &place.remove, place.only)?;
+            ok(json!({}))
+        }
+        ("POST", "/api/ahead") => {
+            let Ahead { posts } = serde_json::from_str(request.body)?;
+            if worker.media_ahead() {
+                let found = posts.into_iter().filter_map(|id| db.post(id).ok());
+                let plays = found.filter(|post| post.kind != "photo").map(on_instagram);
+                worker.player.prepare(plays.collect());
+            }
             ok(json!({}))
         }
         ("POST", "/api/undo") => ok(json!({"undone": db.undo()?})),
@@ -653,6 +733,77 @@ mod tests {
         assert!(db.groups(Section::Posts).unwrap().is_empty());
         let own = request("POST", "/api/groups", Some("http://127.0.0.1:8737"), body);
         assert_eq!(handle(&mut db, &worker, 8737, &own).status, 200);
+    }
+
+    #[test]
+    fn plays_only_posts_of_the_library() {
+        let dir = test_dir("server-media");
+        sample::write(&dir.join("export")).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        import::run(&mut db, &dir.join("export")).unwrap();
+        let post = db.posts(&Filter::default()).unwrap().remove(0);
+        let asked = |url: &str| media(&db, &request("GET", url, None, ""), Some("bytes=5-"));
+        let Some(Media::List(listed)) = asked(&format!("/api/media/{}", post.id)) else {
+            panic!("no list");
+        };
+        assert_eq!(listed, on_instagram(post.clone()));
+        let Some(Media::File(file)) = asked(&format!("/media/{}/2/picture", post.id)) else {
+            panic!("no file");
+        };
+        assert_eq!((file.post, file.slide), (on_instagram(post), 2));
+        assert_eq!((file.part, file.range), (Part::Picture, Some((5, None))));
+        for other in [
+            "/api/media/99999",
+            "/api/media/x",
+            "/media/99999/0/film",
+            "/media/1/x/film",
+            "/media/1/0/other",
+            "/media/",
+            "/api/posts",
+        ] {
+            assert!(asked(other).is_none(), "{other}");
+        }
+    }
+
+    /// An address of Instagram takes seconds to find. The page has to go on meanwhile, and other websites get nothing.
+    #[test]
+    fn looking_up_a_post_does_not_hold_up_the_page() {
+        let dir = test_dir("server-media-slow");
+        sample::write(&dir.join("export")).unwrap();
+        let mut db = Db::open(&dir.join("app.db"), &dir).unwrap();
+        import::run(&mut db, &dir.join("export")).unwrap();
+        let id = db.posts(&Filter::default()).unwrap().remove(0).id;
+        let config = Config {
+            media_command: playing::tests::slow(&dir),
+            ..Config::for_tests(&dir)
+        };
+        let server = tiny_http::Server::http(("127.0.0.1", 0)).unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let worker = Worker::start(config).unwrap();
+        std::thread::spawn(move || answer_all(&server, &mut db, &worker, port).unwrap());
+        let ask = |url: &str, more: &str| {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(
+                stream,
+                "GET {url} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{more}\r\n"
+            )
+            .unwrap();
+            stream
+        };
+        let read = |mut stream: std::net::TcpStream| {
+            // The start is enough. The connection stays open until this side closes it.
+            let mut start = [0; 12];
+            std::io::Read::read_exact(&mut stream, &mut start).unwrap();
+            String::from_utf8_lossy(&start).into_owned()
+        };
+        let url = format!("/api/media/{id}");
+        let started = std::time::Instant::now();
+        let slow = ask(&url, "Sec-Fetch-Site: same-origin\r\n");
+        assert!(read(ask("/", "")).starts_with("HTTP/1.1 200"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(read(ask(&url, "Sec-Fetch-Site: cross-site\r\n")).starts_with("HTTP/1.1 404"));
+        assert!(read(slow).starts_with("HTTP/1.1 400"));
+        assert!(started.elapsed() >= std::time::Duration::from_secs(2));
     }
 
     #[test]
