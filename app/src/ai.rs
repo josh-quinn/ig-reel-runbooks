@@ -5,6 +5,7 @@ use crate::claude::{Claude, Usage};
 use crate::db::{Group, Post, Section};
 use crate::making::Maker;
 use crate::planning::{self, BATCH, Root};
+use crate::playing::Player;
 use crate::tidy::{self, State as PlanState};
 use crate::{Result, config::Config, db::Db, runbooks::FULLER, updating::Updater};
 use serde::{Deserialize, Serialize};
@@ -111,6 +112,7 @@ pub struct Worker {
     pub maker: Maker,
     pub updater: Updater,
     pub asker: Asker,
+    pub player: Player,
     shared: Arc<(Mutex<State>, Condvar)>,
     config: Arc<Config>,
 }
@@ -123,6 +125,7 @@ impl Worker {
             maker: Maker::new(config.clone()),
             updater: Updater::new(config.clone()),
             asker: Asker::new(config.clone()),
+            player: Player::new(&config),
             shared: Arc::default(),
             config,
         };
@@ -136,6 +139,11 @@ impl Worker {
             }
         });
         Ok(worker)
+    }
+
+    /// Whether the page looks a post up before the owner presses play.
+    pub fn media_ahead(&self) -> bool {
+        self.config.media_ahead
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

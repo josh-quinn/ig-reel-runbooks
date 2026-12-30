@@ -2,6 +2,8 @@
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 ### Added
+- Videos and carousels play in the place of their picture, and start at once. Nothing is stored. To do that, the app asks Instagram for a
+  post when you open it; `media_ahead: no` in the settings waits until you press play.
 - `reel-runbooks mcp` lets AI tools on your machine, such as Claude Code, search and read the library. It cannot change anything.
 - "Ask AI" can change folders: ask in words to add, move or take out posts, or to make, rename, move, merge, split or delete folders. You see
   each change, untick what you do not want, and press one button. One Undo takes it back. "Tidy my folders" offers a plan to review.

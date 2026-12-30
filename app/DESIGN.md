@@ -99,8 +99,9 @@ at the end of `web/app.css`, so a rule for plain never needs to know about it:
 * Secondary text is darker, for contrast. The selected count can be clicked to clear the selection.
 * Added because the mockup has no place for them: dark switch, folder heading with rename, move, merge and delete, folder menu, comments, saved date.
 * The full view hides filters, order and view, which act on the list only. The panel keeps its two buttons in view and shows the folders.
-* The picture of an open video or carousel carries one dark 36px button in its middle. It puts Instagram's own player in place of the
-  picture, 12px wider on each side because the player needs 326px. The player keeps Instagram's look, also in dark mode.
+* The picture of an open video or carousel carries one dark 36px button in its middle. The post plays in the same 3:4 frame, whole and on
+  black, with the browser's controls. A carousel has round 32px arrows at its sides and its count at the top, clear of those controls.
+  When only Instagram's player can show a post, it takes the frame's place and 12px more on each side, because it needs 326px.
 * "Not made yet" is pinned under the folders behind a hairline, because a long folder tree would push it out of sight.
 * The bar's labels do not wrap.
 * The list and the suggestion dialog come from the earlier indigo mockups, restyled to match this one.

@@ -7,6 +7,7 @@ pub mod db;
 pub mod import;
 pub mod making;
 pub mod planning;
+pub mod playing;
 pub mod runbooks;
 pub mod sample;
 pub mod server;
